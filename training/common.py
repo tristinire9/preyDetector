@@ -91,6 +91,22 @@ def night(img, hb, rng):
     return np.repeat((np.clip(g, 0, 1) * 255)[..., None], 3, 2)
 
 
+def lamp(g, rng):
+    """Infrared-lamp look for a picture without a cat: bright near the camera, dark distance."""
+    h, w = g.shape; yy, xx = np.ogrid[:h, :w]
+    d = np.sqrt((xx / w - rng.uniform(.3, .7)) ** 2 * 1.8 + (yy / h - rng.uniform(.4, 1.)) ** 2)
+    f = g.astype(np.float32) / 255 * (rng.uniform(.02, .2) + rng.uniform(.8, 2.) * np.exp(-(d / rng.uniform(.3, .8)) ** 2))
+    return (np.clip(f, 0, 1) * 255).astype(np.uint8)
+
+
+def backlit(cat, mask, bg, x, y, rng):
+    """Dark cat in front of a bright scene. cat, bg: grey; mask: 0..1, 1 on the cat; x, y: where its corner goes."""
+    h, w = cat.shape; f = bg.astype(np.float32) / 255; f = np.clip(f * rng.uniform(1.1, 2.2) + rng.uniform(0, .25), 0, 1)
+    c = cat.astype(np.float32) / 255; c = (c - c[mask > .5].mean()) * rng.uniform(.25, .8) + rng.uniform(.06, .32)
+    m = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), .8); f[y:y + h, x:x + w] = f[y:y + h, x:x + w] * (1 - m) + np.clip(c, 0, 1) * m
+    return (np.clip(f, 0, 1) * 255).astype(np.uint8)
+
+
 def load_mobilenet(alpha, shape, weights_dir):
     """MobileNetV1 with ImageNet weights, first convolution collapsed to one grey channel."""
     import tensorflow as tf

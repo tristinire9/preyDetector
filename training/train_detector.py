@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from common import flap_look, load_mobilenet, export_int8, night
+from common import flap_look, lamp, load_mobilenet, export_int8, night
 
 W, H, S = 192, 144, 8
 GW, GH = W // S, H // S
@@ -60,7 +60,8 @@ def targets(body, head):
 
 
 class Data:
-    def __init__(s, path):
+    def __init__(s, path, p_lamp=0.):
+        s.p_lamp = p_lamp
         z = np.load(path, allow_pickle=True)
         s.img, s.wh, s.body, s.head, s.group = z["img"], z["wh"], z["body"], z["head"], z["group"]
 
@@ -72,6 +73,8 @@ class Data:
             hs = head if head is not None and len(head) else None
             if hs is not None and s.group[i] == 0 and rng.random() < .2:      # daylight photo -> IR-lit
                 im = night(im[..., None].repeat(3, 2), hs[rng.integers(len(hs))], rng)[..., 0]
+            elif head is not None and not len(head) and body is not None and not len(body) and rng.random() < s.p_lamp:
+                im = lamp(im, rng)
             if hs is not None:      # choose zoom by target head size: far cat .. face in lens
                 b = hs[rng.integers(len(hs))]
                 k = np.exp(rng.uniform(np.log(6), np.log(95))) / max(b[2] - b[0], b[3] - b[1], 1)
@@ -136,9 +139,20 @@ if __name__ == "__main__":
     ap.add_argument("data"); ap.add_argument("out"); ap.add_argument("--epochs", type=int, default=14)
     ap.add_argument("--per_epoch", type=int, default=12000); ap.add_argument("--weights", default=".")
     ap.add_argument("--init", help="continue from these .keras weights")
+    ap.add_argument("--p_lamp", type=float, default=0., help="share of cat-free pictures lit by an infrared lamp")
+    ap.add_argument("--hard", type=float, default=.125, help="share of each epoch from group 6 (cat-free windows)")
+    ap.add_argument("--extra", help="more cat-free 320x320 windows (.npy), added to group 6")
+    ap.add_argument("--extra_cats", help="more training cats (.npz: img [N,320,320], body [N,4], head [N,4])")
+    ap.add_argument("--lr", type=float, default=2e-3)
     a = ap.parse_args()
     import tensorflow as tf
-    d = Data(a.data); rng = np.random.default_rng(0); pool = ThreadPoolExecutor(2)
+    d = Data(a.data, a.p_lamp); rng = np.random.default_rng(0); pool = ThreadPoolExecutor(2)
+    def more(x, body, head, group):
+        ob = lambda v: np.array([None, *v], object)[1:]
+        d.img = np.concatenate([d.img, x]); d.wh = np.concatenate([d.wh, np.full((len(x), 2), 320)]); d.group = np.concatenate([d.group, np.full(len(x), group)])
+        d.body, d.head = np.concatenate([d.body, ob(body)]), np.concatenate([d.head, ob(head)])
+    if a.extra: x = np.load(a.extra); none = [np.zeros((0, 4), np.float32)] * len(x); more(x, none, none, 6)
+    if a.extra_cats: z = np.load(a.extra_cats); more(z["img"], [b[None] for b in z["body"]], [b[None] for b in z["head"]], 0)
     tr, va = np.where(d.group == 0)[0], np.where(d.group == 1)[0]
     # group: 0 train, 1 validation, 2 flap-camera train, 3 held out, 4 real IR train, 5 IR validation,
     # 6 cat-free windows that fooled an earlier model
@@ -148,7 +162,7 @@ if __name__ == "__main__":
     if a.init: m.load_weights(a.init)
     print("params", m.count_params())
     steps, bs = a.per_epoch // 32, 32
-    lr = tf.keras.optimizers.schedules.CosineDecay(1e-4, int(a.epochs * steps * .95), warmup_target=2e-3, warmup_steps=int(a.epochs * steps * .05), alpha=.01)
+    lr = tf.keras.optimizers.schedules.CosineDecay(1e-4, int(a.epochs * steps * .95), warmup_target=a.lr, warmup_steps=int(a.epochs * steps * .05), alpha=.01)
     opt = tf.keras.optimizers.AdamW(lr, weight_decay=1e-4)
     ema = [tf.Variable(w) for w in m.weights]
 
@@ -191,7 +205,7 @@ if __name__ == "__main__":
 
     t0 = time.time()
     for ep in range(a.epochs):
-        nir, nh = a.per_epoch // 4 if len(ir) else 0, a.per_epoch // 8 if len(hard) else 0
+        nir, nh = a.per_epoch // 4 if len(ir) else 0, int(a.per_epoch * a.hard) if len(hard) else 0
         idx = rng.choice(tr, a.per_epoch - len(cam) * 8 - nir - nh, replace=len(tr) < a.per_epoch)
         idx = rng.permutation(np.r_[idx, np.repeat(cam, 8), rng.choice(ir, nir) if nir else [], rng.choice(hard, nh) if nh else []]).astype(int)
         L = [step(*map(tf.constant, b)) for b in batches(d, idx, bs, rng, pool)]
