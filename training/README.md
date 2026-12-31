@@ -59,6 +59,7 @@ It has the plain network, without the prey map that `train_prey.py` now builds.
 | Also predicting *where* the prey is (now in `train_prey.py`), transplanting real prey onto other cats, replacing the background | no better than the shipped model, not used |
 | Averaging the weights of several versions | no better, not used |
 | Training longer | levelled off |
+| 498 more prey cut-outs, barely lit and backlit cats, corrected labels (4 "prey" photos were a rope, paper, a bag and a mask); one version also with straws, twigs and leaves as "not prey"; the average of both with the shipped one | tuning: prey 79 -> 84 of 102 at equal false alarms, pasted straw or leaf called prey 42% -> 36%. **Final test: no gain** (head-on prey pictures 116 -> 120 of 156, but clean ones wrongly flagged 9 -> 13 of 128, clean visits 3 -> 6 of 91). Not shipped |
 
 ## Adding your own camera's images (the most valuable thing you can do)
 
@@ -69,3 +70,8 @@ It has the plain network, without the prey map that `train_prey.py` now builds.
    pixels), into `clean/` or `prey/`. Visits are drawn equally often; `--p_flap` sets the share of `flap` pictures.
 3. Keep whole visits (video clips) together when you split train and test. Neighbouring frames
    in both halves make the score look better than it is.
+
+### Known weak spot: straw
+
+Straws, twigs and leaves pasted onto 300 clean cats are called prey 42% of the time by the shipped network.
+`train_prey.py --p_safe` trains against it and nearly halved that (24%), but missed more real prey on other cats.
