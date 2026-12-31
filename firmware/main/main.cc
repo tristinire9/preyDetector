@@ -18,6 +18,8 @@
 
 extern const uint8_t det_start[] asm("_binary_detector_tflite_start");
 extern const uint8_t det_end[] asm("_binary_detector_tflite_end");
+extern const uint8_t chk_start[] asm("_binary_check_tflite_start");
+extern const uint8_t chk_end[] asm("_binary_check_tflite_end");
 extern const uint8_t cls_start[] asm("_binary_prey_tflite_start");
 extern const uint8_t cls_end[] asm("_binary_prey_tflite_end");
 
@@ -25,7 +27,7 @@ namespace {
 constexpr char TAG[] = "prey";
 // The shipped models need 222 KB here, including ESP-NN's own buffers (the PC build,
 // which uses reference kernels, needs only 197 KB).
-constexpr size_t kScratch = 240 * 1024, kPersistent = 192 * 1024;
+constexpr size_t kScratch = 240 * 1024, kPersistent = 288 * 1024;
 
 uint32_t NowUs() { return (uint32_t)esp_timer_get_time(); }
 
@@ -121,8 +123,8 @@ extern "C" void app_main() {
   cfg.follow = 2;
 #endif
   if (!scratch || !persistent ||
-      !pipe.Init(InPsram(det_start, det_end), InPsram(cls_start, cls_end), scratch, kScratch, persistent, kPersistent,
-                 cfg, NowUs)) {
+      !pipe.Init(InPsram(det_start, det_end), InPsram(chk_start, chk_end), InPsram(cls_start, cls_end), scratch, kScratch,
+                 persistent, kPersistent, cfg, NowUs)) {
     ESP_LOGE(TAG, "model setup failed (PSRAM disabled, or kScratch too small for a new model?)");
     return;
   }

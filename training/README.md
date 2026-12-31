@@ -2,6 +2,7 @@
 
 ```
 photos ──> train_detector.py ──> detector.tflite   (stage 1: where is the cat / its head)
+the same crops + places that fooled stage 1 ──> train_check.py ──> check.tflite   (is it really a cat's head?)
 mouth crops + prey cut-outs ──> train_prey.py ──> prey.tflite   (stage 2: something in the mouth?)
 manifest.json ──> evaluate.py   (full frames through the firmware's own C++ code)
 ```
@@ -19,6 +20,7 @@ Build the host library first (see `host/CMakeLists.txt`) and set
 | iNaturalist Open Data: outdoor domestic cats | both stages | mixed, **many CC BY-NC** |
 | [Wellington Camera Traps](https://lila.science/datasets/wellingtoncameratraps) and NZ Trail Cameras (LILA BC): 2,049 cat faces, many under infra-red, and 2,844 cat-free scenes | stage 1; also tried for stage 2 | check each set's page on lila.science |
 | [Cat with prey detection](https://universe.roboflow.com/tristins-workspace/cat-with-prey-detection-f6f5c), [cat prey](https://universe.roboflow.com/tristins-workspace/cat-prey-b5tm2-1y5bd) and [cat with prey](https://universe.roboflow.com/tristins-workspace/cat-with-prey-te94g) (Roboflow exports): garden night cameras and mixed photos | both stages; whole visits held out for tuning and testing. The CatCam pictures are test only | CC BY 4.0 |
+| Open Images V7 again: 6,153 photos of plants, rocks, bags, shoes, ornaments, people and animals without a cat (70% training, 10% tuning, 20% testing) | stage 1 and check | as above |
 | CatEye export (yours) | both stages; part held out for testing | yours |
 
 No images are stored in this repository. Because of the non-commercial licences above, treat
@@ -28,6 +30,20 @@ selling anything.
 The scripts that downloaded and hand-sorted these photos are not included: they depend on
 one-off manual picks. The input formats are described at the top of `train_detector.py` and
 `train_prey.py`.
+
+## What was tried against false cats
+
+Tuning pictures: share of clutter photos with a false head by day / lamp-lit, and cats seen in 250 varied photos.
+
+| Tried | Clutter | Cats |
+|---|---|---|
+| Stage 1 before | 9% / 14% | 237 |
+| Retrained with clutter, backlit cats and a lamp look | 10% / 7% | 229 |
+| Small extra output on the mouth network | removed about half only when it also dropped 2% of cats | |
+| Separate check network on the stage 1 before | 2% / 2% | 234 |
+| **Retrained stage 1 set more sensitive (0.2) + check (-1), shipped** | 4% / 3% | 241 |
+
+`check_threshold` in `pipeline.h` moves the balance: 0 gives 2% / 2% and 235 cats.
 
 ## What was tried for the mouth question
 

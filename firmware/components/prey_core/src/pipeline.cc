@@ -88,7 +88,7 @@ void MouthRegion(const Box& b, int w, int h, float* x0, float* y0, float* x1, fl
   *y0 = cy - 0.9f * s; *y1 = cy + 0.9f * s;
 }
 
-bool Pipeline::Init(const uint8_t* dm, const uint8_t* cm, uint8_t* scratch, size_t ss,
+bool Pipeline::Init(const uint8_t* dm, const uint8_t* km, const uint8_t* cm, uint8_t* scratch, size_t ss,
                     uint8_t* persistent, size_t ps, const PipelineConfig& cfg,
                     uint32_t (*now_us)()) {
   cfg_ = cfg;
@@ -97,9 +97,11 @@ bool Pipeline::Init(const uint8_t* dm, const uint8_t* cm, uint8_t* scratch, size
   if (ps < kCrop) return false;
   crop_ = persistent;
   persistent += kCrop;
-  const size_t half = (ps - kCrop) / 2 & ~(size_t)15;
-  det_ = Net::Make(dm, scratch, ss, persistent, half);
-  cls_ = Net::Make(cm, scratch, ss, persistent + half, half);
+  const size_t part = (ps - kCrop) / (km ? 3 : 2) & ~(size_t)15;
+  det_ = Net::Make(dm, scratch, ss, persistent, part);
+  cls_ = Net::Make(cm, scratch, ss, persistent + part, part);
+  chk_ = km ? Net::Make(km, scratch, ss, persistent + 2 * part, part) : nullptr;
+  if (km && (!chk_ || chk_->interp.input(0)->bytes != kCrop)) return false;
   if (!det_ || !cls_ || det_->interp.outputs_size() != 2) return false;
   // Converters do not guarantee output order; tell them apart by channel count.
   hm_idx_ = det_->interp.output(0)->dims->data[3] == 2 ? 0 : 1;
@@ -110,12 +112,21 @@ bool Pipeline::Init(const uint8_t* dm, const uint8_t* cm, uint8_t* scratch, size
          det_->interp.output(box_idx_)->bytes == (size_t)kGridW * kGridH * 8;
 }
 
-bool Pipeline::Classify(const uint8_t* crop, float* logit) {
-  int8_t* in = cls_->interp.input(0)->data.int8;
+static bool RunCrop(tflite::MicroInterpreter* net, const uint8_t* crop, float* logit) {
+  int8_t* in = net->input(0)->data.int8;
   for (int i = 0; i < kClsSize * kClsSize; ++i) in[i] = (int8_t)(crop[i] - 128);
-  if (cls_->interp.Invoke() != kTfLiteOk) return false;
-  *logit = Deq(cls_->interp.output(0), 0);
+  if (net->Invoke() != kTfLiteOk) return false;
+  *logit = Deq(net->output(0), 0);
   return true;
+}
+bool Pipeline::Classify(const uint8_t* crop, float* logit) { return RunCrop(&cls_->interp, crop, logit); }
+bool Pipeline::Check(const uint8_t* crop, float* logit) { return chk_ && RunCrop(&chk_->interp, crop, logit); }
+
+void Pipeline::CutMouth(const Gray& f, const Box& head) {
+  float x0, y0, x1, y1;
+  MouthRegion(head, f.w, f.h, &x0, &y0, &x1, &y1);
+  Resample(f, x0, y0, x1, y1, crop_, kClsSize, kClsSize);
+  StretchContrast(crop_, kClsSize * kClsSize);
 }
 
 int Pipeline::Detect(const Gray& f, float x0, float y0, float x1, float y1, Box* body,
@@ -151,6 +162,17 @@ bool Pipeline::Run(const Gray& f, FrameResult* r) {
     ++r->detector_runs;
     return Detect(f, x0, y0, x0 + w, y0 + h, nullptr, z, 1) >= 1;
   };
+  // A box counts as a head when the finder is confident and the check network agrees.
+  // Its crop then stays in crop_ for stage 2.
+  bool failed = false;
+  auto believe = [&](const Box& b) {
+    if (b.score < cfg_.head_threshold) return false;
+    CutMouth(f, b);
+    if (!chk_) return true;
+    ++r->check_runs;
+    if (!Check(crop_, &r->check_logit)) { failed = true; return false; }
+    return r->check_logit > cfg_.check_threshold;
+  };
   // The head was here a moment ago: one look there usually settles it.
   bool found = false;
   if (follow_left_ > 0) {
@@ -158,7 +180,7 @@ bool Pipeline::Run(const Gray& f, FrameResult* r) {
     Box z;
     if (!zoom(last_head_, &z)) return false;
     // A head filling the window is cut off or closer than it seems: use the whole frame.
-    if (z.score >= cfg_.head_threshold && !near(z)) { r->head = z; found = true; }
+    if (!near(z) && believe(z)) { r->head = z; found = true; }
     else follow_left_ = 0;
   }
   if (!found) {
@@ -170,30 +192,32 @@ bool Pipeline::Run(const Gray& f, FrameResult* r) {
     const int n = Detect(f, 0, 0, f.w, f.h, &r->body, c, std::min(cfg_.max_looks, kMaxPeaks));
     if (n < 1) return false;
     r->head = c[0];
-    if (!(near(c[0]) && c[0].score >= cfg_.head_threshold)) {
-      if (!near(c[0])) r->head.score = 0.f;        // small heads count only once confirmed
-      for (int i = 0; i < n && c[i].score >= cfg_.candidate_threshold; ++i) {
+    if (near(c[0]) && believe(c[0])) {
+      found = true;       // so large that there is nothing to gain by following it either
+    } else {
+      r->head.score = 0.f;                          // small heads count only once confirmed
+      for (int i = 0; i < n && !found && !failed && c[i].score >= cfg_.candidate_threshold; ++i) {
         Box z;
         if (!zoom(c[i], &z)) return false;
-        if (z.score > r->head.score) r->head = z;
-        if (r->head.score >= cfg_.head_threshold) break;
+        found = believe(z);
+        // Report the best place even when it is not believed, but never as a head.
+        if (found || std::min(z.score, cfg_.head_threshold - 1e-3f) > r->head.score) {
+          r->head = z;
+          if (!found) r->head.score = std::min(z.score, cfg_.head_threshold - 1e-3f);
+        }
       }
+      if (found) follow_left_ = cfg_.follow;
     }
-    // A near head needs only the whole-frame look, so there is nothing to save by following it.
-    if (r->head.score >= cfg_.head_threshold && !near(r->head)) follow_left_ = cfg_.follow;
   }
+  if (failed) return false;
   last_head_ = r->head;
   r->has_body = r->body.score >= cfg_.body_threshold;
-  r->has_head = r->head.score >= cfg_.head_threshold;
+  r->has_head = found;
   const uint32_t t1 = now_us_ ? now_us_() : 0;
   r->detect_us = t1 - t0;
 
   const float head_px = std::max((r->head.x1 - r->head.x0) * f.w, (r->head.y1 - r->head.y0) * f.h);
   if (r->has_head && head_px >= cfg_.min_head_px) {
-    float x0, y0, x1, y1;
-    MouthRegion(r->head, f.w, f.h, &x0, &y0, &x1, &y1);
-    Resample(f, x0, y0, x1, y1, crop_, kClsSize, kClsSize);
-    StretchContrast(crop_, kClsSize * kClsSize);
     if (!Classify(crop_, &r->prey_logit)) return false;
     r->prey_runs = 1;
     // Judge the mirror image too: averaging the two is clearly more reliable.

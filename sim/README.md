@@ -31,8 +31,7 @@ camera luck: with prey (`p`) and without (`c`).
 ## Timing
 
 The film runs at 5 pictures a second. The board sees only the ones it would have time for, and every possible moment for the
-first picture is played. All speeds are **estimates**: 0.4 s to find a sure head, 0.8 s when it has to look again, 0.4 s per look
-at the mouth (two looks with the mirror image). *At the flap* means the nose is within 35 cm; *going in* is the end of the pause
+first picture is played. All speeds are **estimates**. `report` still uses the first, slower guess for the "estimated board"; the table below uses fixed steps. *At the flap* means the nose is within 35 cm; *going in* is the end of the pause
 in front of the flap, or the nose at the flap for a cat that never stops.
 
 ## Real physics and approximation
@@ -44,31 +43,22 @@ in front of the flap, or the nose at the flap for a cat that never stops.
 
 ## Result
 
-> These figures come from **before** two changes: the simulated mouths were reworked (the lamp cast a one-sided shadow below a
-> muzzle that stuck out too far), and the firmware got faster. The night and dusk visits are being filmed again. In a test on 32
-> clean night pictures, wrong "prey" calls fell from 31% to 9%. The speed estimates above and below are the old, slower ones.
+21 cats, each filmed once with prey and once without, at night or dusk, with the reworked mouths and the models shipped now.
+Counts are averages over the possible moments of the first picture. A board speed of 0.4 to 0.7 s is an estimate, not a measurement.
 
-24 cats, each once with prey and once without. Counts are averages over the possible moments of the first picture.
-
-| Picture speed | Prey, right at flap / going in | Clean, right at flap / going in | Clean, wrongly "prey" |
+| One picture every | Prey, right at flap / going in | Clean, right at flap / going in | Clean, wrongly "prey" |
 |---|---|---|---|
-| every picture (5 a second, upper limit) | 20.0 / 21.0 | 7.0 / 6.0 | 15.0 |
-| one in 0.8 s | 11.5 / 15.5 | 3.8 / 3.8 | 8.8 |
-| one in 1.2 s | 8.3 / 12.8 | 1.8 / 3.0 | 4.8 |
-| one in 1.6 s | 4.9 / 10.0 | 1.0 / 2.0 | 4.2 |
-| **estimated board** | **6.8 / 11.2** | **1.0 / 2.5** | **4.8** |
-| estimated board, no mirror image | 8.2 / 12.8 | 2.0 / 2.8 | 6.0 |
+| 0.4 s | 17.5 / 20.0 | 16.5 / 15.5 | 1.0 |
+| 0.6 s | 13.3 / 18.0 | 9.7 / 12.7 | 1.0 |
+| 0.8 s | 10.0 / 15.0 | 7.5 / 11.5 | 0.5 |
+| 1.4 s | 5.9 / 10.3 | 1.1 / 6.0 | 0.1 |
 
-* **Time is the limit.** The estimated board gets about one readable mouth before the flap and needs two for "prey", three for
-  "clear". Of the 7 cats that never stop, it had 0.5 right at the flap; of the 17 that do, 6.2. Most of the rest is "undecided",
-  not wrong. Filming a burst first and judging it later was worse.
-* **The clean column says little about real cats.** Simulated clean cats score a median -0.5 at the mouth, real held-out ones
-  -2.2 (higher = more like prey), mostly because of that shadow. With mouth scores drawn from real pictures and only the timing
-  taken from the film, the estimated board has 7.0 to 7.6 prey and 1.1 clean visits right at the flap, and wrongly calls about 1
-  clean cat "prey". This check was added after the clean result was seen.
-* **Bushes and pots pass as cats.** 8 of 12 scenes without a cat gave at least one false cat. In daylight 56 of 236 judged
-  "mouths" were not on the cat, mostly a bush, and that can add up to "clear" for a cat with prey.
-* **Coat matters about as much as body shape, and both little next to prey.** In the coat test all 119 judged prey pictures were
-  flagged. It is one scene, one exposure and one mouse; two of its five coats came out nearly the same.
+* **Time is the limit.** At 0.8 s, 12.2 of the 14 prey carriers that pause are caught going in, but only 2.8 of the 7 that never
+  stop (0.4 s: 14 and 6). Nearly all the rest is "undecided", not wrong.
+* **The check network keeps clutter out.** Judged "mouths" that were not on the cat fell from 34 to 6 of about 750.
+* **Prey is easier here than in real life.** 86% of judged prey pictures are flagged, against 74% of all real held-out ones. Clean
+  mouths score a median -1.7, real ones -2.2.
+* **Coat matters about as much as body shape, and both little next to prey** (earlier test, before the mouths were reworked).
+* The rework: the lamp cast a one-sided shadow below a muzzle that stuck out too far, so clean cats looked like prey carriers.
 
-Daylight cats are too dark, faces close to the lamp burn out, and only 6 of the 24 cats are filmed by day or at dusk.
+Daylight visits are left out: those cats are too dark, faces look unlike real ones, and the results cannot be trusted.

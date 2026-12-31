@@ -8,7 +8,8 @@ camera 1600x1200 or 1024x768 grey
    │
    ├─ stage 1  "where is the cat's head?"     192x144, int8, 369 KB
    │      └─ look again, zoomed, at up to 3 likely places in the full-resolution frame
-   ├─ stage 2  "something in the mouth?"      128x128 crop below the head and its mirror image, int8, 955 KB
+   ├─ check    "really a cat's head?"         the 128x128 crop below that head, int8, 295 KB; if not, try the next place
+   ├─ stage 2  "something in the mouth?"      the same crop and its mirror image, int8, 955 KB
    └─ decision over several frames ──> NO_CAT / CAT_UNDECIDED / CAT_CLEAR / CAT_WITH_PREY ──> lock pin
 ```
 
@@ -25,23 +26,25 @@ photo where there is no clip; its pictures are averaged, much like the firmware 
 
 | Pictures | Is it a cat? | Prey pictures flagged | Prey visits flagged | Clean pictures passed | Clean pictures wrongly flagged |
 |---|---|---|---|---|---|
-| **CatCam: a home and cats never trained on** | 60 of 66 | 17 of 26 (65%) | 12 of 16 (75%) | 37 of 40 (92%) | 0 |
+| **CatCam: a home and cats never trained on** | 63 of 66 | 18 of 26 (69%) | 13 of 16 (81%) | 37 of 40 (92%) | 1 |
 | Garden Camera1, night | 22 of 23 | 22 of 23 | 5 of 5 | none | none |
-| Garden Camera2, night | 94 of 122 | 65 of 94 (69%) | 5 of 5 | 18 of 28 (64%) | 5 |
-| Trail cameras at 11 unseen places | 38 of 48 (79%) | none | none | 35 of 48 (73%) | 3 |
-| 25 varied photos | 25 of 25 | 12 of 13 | 12 of 13 | 12 of 12 | 0 |
-| **Together** | **239 of 284 (84%)** | **116 of 156 (74%)** | **34 of 39 (87%)** | **102 of 128 (80%)** | **8 of 128 (6%)** |
+| Garden Camera2, night | 91 of 122 (75%) | 63 of 94 (67%) | 5 of 5 | 18 of 28 (64%) | 5 |
+| Trail cameras at 11 unseen places | 43 of 48 (90%) | none | none | 40 of 48 (83%) | 3 |
+| 25 varied photos | 25 of 25 | 13 of 13 | 13 of 13 | 12 of 12 | 0 |
+| **Together** | **244 of 284 (86%)** | **116 of 156 (74%)** | **36 of 39 (92%)** | **107 of 128 (84%)** | **9 of 128 (7%)** |
 
 * **The target of 85% in every group is not met.** The row that says most about *your* cat is CatCam: about two in
-  three prey pictures, three in four prey visits. With 16 visits, the true figure could be anywhere from about 50% to 90%.
+  three prey pictures, four in five prey visits. With 16 visits, the true figure could be anywhere from about 55% to 95%.
 * The garden rows are other visits to a garden (and probably the same cats) that is also in the training data, so they flatter the model.
 * Clean cats neither passed nor flagged could not be judged: head not found, or too small.
-* Side-on cats: 108 of 130 seen, prey flagged in 27 of 50 pictures, 2 of 80 clean pictures wrongly flagged.
-* Without any cat in view, 5 of 150 pictures gave a false cat (3%).
+* Side-on cats: 113 of 130 seen, prey flagged in 30 of 50 pictures, 3 of 80 clean pictures wrongly flagged.
+* **False cats.** On 1,082 set-aside photos of everyday clutter without a cat (plants, rocks, bags, shoes, ornaments, people),
+  a cat head was wrongly found in 5%, and in 3% when they were made to look lamp-lit. Before the check network it was 9% and 16%.
+  Animals still fool it: foxes, squirrels, rabbits, hedgehogs and birds in 31% (lamp-lit 19%). Trail cameras: 1 of 150.
 * The test pictures were also looked at while comparing versions. Models and thresholds were chosen on separate pictures.
 * A few supplied labels were corrected where neighbouring frames of the same clip plainly show prey.
 * The frame-by-frame decision logic was not run on real video.
-* In the emulator, 8 of 8 pictures gave the same decision as on the PC; the largest mouth score difference was 0.02.
+* In the emulator, 12 of 12 pictures gave the same decision as on the PC, among them 4 that the check network rejects.
 * The live camera, the PIR input and Espressif's S3 vector kernels are untested: the emulator has none of them.
 * Speed is **not measured on a board**. From Espressif's published figures for similar networks I expect very roughly
   0.3 to 0.7 s per picture. The self-test below prints the real figure (for unrelated pictures, so without the

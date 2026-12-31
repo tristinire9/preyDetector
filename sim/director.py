@@ -48,10 +48,10 @@ SHIM = r'''
 #include "decision.h"
 #include "pipeline.h"
 extern "C" {
-void* sim_pipe(const uint8_t* det, const uint8_t* cls, int mirror) {
-  const size_t ss = 240 * 1024, ps = 192 * 1024;       // as in firmware/main/main.cc
+void* sim_pipe(const uint8_t* det, const uint8_t* chk, const uint8_t* cls, int mirror) {
+  const size_t ss = 240 * 1024, ps = 288 * 1024;       // as in firmware/main/main.cc
   prey::PipelineConfig c; c.mirror = mirror; auto* p = new prey::Pipeline();
-  return p->Init(det, cls, (uint8_t*)aligned_alloc(16, ss), ss, (uint8_t*)aligned_alloc(16, ps), ps, c) ? p : nullptr;
+  return p->Init(det, chk, cls, (uint8_t*)aligned_alloc(16, ss), ss, (uint8_t*)aligned_alloc(16, ps), ps, c) ? p : nullptr;
 }
 int sim_run(void* p, const uint8_t* img, int w, int h, float* o) {
   prey::FrameResult r; if (!((prey::Pipeline*)p)->Run({img, w, h, w}, &r)) return 0;
@@ -87,9 +87,9 @@ ptr = lambda a: a.ctypes.data_as(ctypes.c_void_p)
 class Model:
     def __init__(s, out, mirror=True):
         s.L = lib(out); s.keep = []
-        for n in ("detector", "prey"):
+        for n in ("detector", "check", "prey"):
             b = np.fromfile(f"{CORE}/models/{n}.tflite", np.uint8); a = np.zeros(len(b) + 16, np.uint8); o = -a.ctypes.data % 16; a[o:o + len(b)] = b; s.keep.append(a[o:o + len(b)])
-        s.p = s.L.sim_pipe(ptr(s.keep[0]), ptr(s.keep[1]), int(mirror)); assert s.p
+        s.p = s.L.sim_pipe(ptr(s.keep[0]), ptr(s.keep[1]), ptr(s.keep[2]), int(mirror)); assert s.p
 
     def __call__(s, g):
         g = np.ascontiguousarray(g); o = np.zeros(15, np.float32); assert s.L.sim_run(ctypes.c_void_p(s.p), ptr(g), g.shape[1], g.shape[0], ptr(o))
@@ -323,7 +323,7 @@ def clip(v, out, exposure="real", timing="estimated board"):
         while j < len(log) and log[j][1] <= n:
             last = log[j]; j += 1
             if R[last[0]]["has"]: ins = cv2.resize(M.crop(cv2.imread(f"{d}/{F[last[0]]['k']:03d}_{exposure}.jpg", 0), R[last[0]]["head"]), (480, 480), interpolation=cv2.INTER_CUBIC)
-        if R[n]["head_s"] >= .35: h = R[n]["head"]; cv2.rectangle(a, (int(h[0] * 800), int(h[1] * 600)), (int(h[2] * 800), int(h[3] * 600)), (0, 220, 255), 1)
+        if R[n]["head_s"] >= .2: h = R[n]["head"]; cv2.rectangle(a, (int(h[0] * 800), int(h[1] * 600)), (int(h[2] * 800), int(h[3] * 600)), (0, 220, 255), 1)
         im[:, :800] = a; im[:480, 800:] = cv2.cvtColor(ins, 8); vd = VERDICT[last[2]] if last else "waiting"; col = dict(prey=(60, 60, 255), clear=(90, 220, 90)).get(vd, (200, 200, 200)); put = lambda s, y, c=(230, 230, 230), z=.5: cv2.putText(im, s, (808, y), 0, z, c, 1, cv2.LINE_AA)
         put(f"truth: {v['truth']}" + (f" ({v['item']['kind']})" if v["item"] else "") + f"  {v['style']}", 505); put(f"board says: {vd}", 535, col, .8); put(f"last picture judged: mouth {R[last[0]]['logit']:+.2f}, mean {last[3]:+.2f}" if last and R[last[0]]["has"] else "last picture: no mouth judged", 562); put(f"{n * STEP:.1f} s, nose {x['left']:.2f} m away. Simulated.", 588); P.stdin.write(im.tobytes())
     P.stdin.close(); P.wait(); return f
