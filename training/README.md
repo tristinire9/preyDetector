@@ -71,7 +71,13 @@ It has the plain network, without the prey map that `train_prey.py` now builds.
 3. Keep whole visits (video clips) together when you split train and test. Neighbouring frames
    in both halves make the score look better than it is.
 
-### Known weak spot: straw
+### Anything carried counts
 
-Straws, twigs and leaves pasted onto 300 clean cats are called prey 42% of the time by the shipped network.
-`train_prey.py --p_safe` trains against it and nearly halved that (24%), but missed more real prey on other cats.
+Straw, twigs, leaves, cloth or toys in the mouth are meant to be flagged like prey: nobody wants them indoors. The shipped
+network was not trained for that. It flags 39% of straws, twigs and leaves pasted onto 300 upright cats (tuning pictures).
+
+`train_prey.py --p_carried` trains for it. First try, also without the 12,490 clean photos of cats lying down or held, and with fewer
+turned heads: better on the tuning pictures (at 5% false alarms: garden prey 76% -> 83%, other cats 75% -> 86%, straw 34% -> 47%), but
+**not in the final test** (head-on, threshold 0.25): prey pictures 116 -> 120 of 156, prey visits 36 -> 33 of 39 (CatCam 13 -> 10 of 16),
+clean pictures wrongly flagged 9 -> 13 of 128. Not shipped. Most CatCam misses are plainly visible mice on a cat whose head is partly turned.
+The test pictures have now been used for several comparisons, so small differences there mean little.
