@@ -59,11 +59,23 @@ def targets(body, head):
     return hm, bx, m, known
 
 
+class Parts:
+    """Several picture arrays behind one index, without copying them together (they may be memory-mapped)."""
+    def __init__(s, *a): s.a = list(a)
+
+    def __getitem__(s, i):
+        for x in s.a:
+            if i < len(x): return x[i]
+            i -= len(x)
+        raise IndexError
+
+
 class Data:
     def __init__(s, path, p_lamp=0.):
         s.p_lamp = p_lamp
-        z = np.load(path, allow_pickle=True)
-        s.img, s.wh, s.body, s.head, s.group = z["img"], z["wh"], z["body"], z["head"], z["group"]
+        z = np.load(path, allow_pickle=True)      # pictures too big for memory: put them next to it as <name>_img.npy
+        big = path[:-4] + "_img.npy"
+        s.img, s.wh, s.body, s.head, s.group = Parts(np.load(big, mmap_mode="r") if os.path.exists(big) else z["img"]), z["wh"], z["body"], z["head"], z["group"]
 
     def sample(s, i, rng, train=True):
         w, h = s.wh[i]
@@ -149,9 +161,9 @@ if __name__ == "__main__":
     d = Data(a.data, a.p_lamp); rng = np.random.default_rng(0); pool = ThreadPoolExecutor(2)
     def more(x, body, head, group):
         ob = lambda v: np.array([None, *v], object)[1:]
-        d.img = np.concatenate([d.img, x]); d.wh = np.concatenate([d.wh, np.full((len(x), 2), 320)]); d.group = np.concatenate([d.group, np.full(len(x), group)])
+        d.img.a.append(x); d.wh = np.concatenate([d.wh, np.full((len(x), 2), 320)]); d.group = np.concatenate([d.group, np.full(len(x), group)])
         d.body, d.head = np.concatenate([d.body, ob(body)]), np.concatenate([d.head, ob(head)])
-    if a.extra: x = np.load(a.extra); none = [np.zeros((0, 4), np.float32)] * len(x); more(x, none, none, 6)
+    if a.extra: x = np.load(a.extra, mmap_mode="r"); none = [np.zeros((0, 4), np.float32)] * len(x); more(x, none, none, 6)
     if a.extra_cats: z = np.load(a.extra_cats); more(z["img"], [b[None] for b in z["body"]], [b[None] for b in z["head"]], 0)
     tr, va = np.where(d.group == 0)[0], np.where(d.group == 1)[0]
     # group: 0 train, 1 validation, 2 flap-camera train, 3 held out, 4 real IR train, 5 IR validation,
