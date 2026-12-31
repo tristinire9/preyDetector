@@ -8,14 +8,16 @@ Folders under --root: clean/ (cats, nothing in mouth), prey/ (real prey), and cu
 cut-outs). List files val_clean.txt / val_prey.txt name crops held out of training;
 facing.json optionally maps file names to -1 / 1 (cat clearly turned left / right);
 prey_boxes.json optionally gives the prey box (crop pixels) of real prey crops; those are then also
-transplanted onto other cats. hard.txt optionally lists clean crops an earlier model mistook for prey.
+transplanted onto other cats. ignore.txt lists clean crops to leave out: cats lying down, for a start, because
+the camera always faces a cat on its feet. hard.txt optionally lists clean crops an earlier model mistook for prey.
 Name crops of one visit (or one cat) <visit>-<n>__...: visits are then drawn equally often, however
 many frames they have. Names starting with "flap" are from a fixed camera: they make up the same
 share (--p_flap) of prey and clean examples, so the place and the cat give nothing away.
 
-Optional, for "only prey counts" (--p_safe): safe/ (real cats holding something harmless, val_safe.txt held out),
-safecut/ (RGBA cut-outs of thin harmless things) and tex/ (photo patches of grass, wood and leaves, from
-which straws, twigs and leaves are cut). Leave out anything mouse-shaped: in grey it cannot be told from prey.
+Straw, twigs and leaves: safecut/ (RGBA cut-outs of thin things) and tex/ (photo patches of grass, wood and
+leaves, from which straws, twigs and leaves are cut). With --p_carried they count as "something in the mouth",
+like everything else that is carried, and the same things beside the cat or in front of its body as nothing.
+The opposite, "only prey counts": --p_safe, with safe/ (real cats holding something harmless, val_safe.txt held out).
 """
 import argparse, glob, json, os, time
 from concurrent.futures import ThreadPoolExecutor
@@ -91,6 +93,13 @@ def harmless(img, hb, cuts, tex, rng):
     f = np.clip(f * rng.uniform(.3, 1.) + rng.uniform(25, 245), 0, 255)
     m = cv2.GaussianBlur(m, (0, 0), rng.uniform(.4, 1.)) * np.clip((np.arange(img.shape[0], dtype=np.float32)[:, None] - my + .05 * s) / (.04 * s), 0, 1)
     return img * (1 - m[..., None]) + f * m[..., None]
+
+
+def nearby(img, hb, cuts, tex, rng):
+    """The same straws and leaves, but not in the mouth: beside the cat, across its body or above its head."""
+    x0, y0, x1, y1 = hb; s = max(x1 - x0, y1 - y0); u = rng.random()
+    dx, dy = (rng.choice([-1, 1]) * rng.uniform(.75, 1.3), rng.uniform(-.6, .8)) if u < .6 else (rng.uniform(-.6, .6), rng.uniform(.65, 1.)) if u < .85 else (rng.uniform(-.6, .6), rng.uniform(-1.3, -.9))
+    return harmless(img, np.array([x0 + dx * s, y0 + dy * s, x1 + dx * s, y1 + dy * s]), cuts, tex, rng)
 
 
 def dim(g, rng):
@@ -281,6 +290,8 @@ def main():
     ap.add_argument("--p_swap", type=float, default=.35, help="share of examples with a transplanted real mouth")
     ap.add_argument("--no_map", action="store_true", help="plain network, as shipped")
     ap.add_argument("--p_safe", type=float, default=0., help="share of clean examples holding something harmless")
+    ap.add_argument("--p_carried", type=float, default=0., help="share of composite positives with straw, twig or leaf instead of prey")
+    ap.add_argument("--p_turned", type=float, default=.18, help="share of cats turned sideways (facing.json)")
     ap.add_argument("--p_dim", type=float, default=0., help="share of barely lit examples")
     ap.add_argument("--backlit", help=".npy [N,256,256] of clean cats against a bright background, framed like the crops")
     ap.add_argument("--init", help="continue from these .keras weights")
@@ -321,7 +332,7 @@ def main():
         v = V[r.integers(len(V))]; return v[r.integers(len(v))]
 
     def pick(r):
-        if turned and r.random() < .18: return turned[r.integers(len(turned))]
+        if turned and r.random() < a.p_turned: return turned[r.integers(len(turned))]
         u = r.random()
         return irc[r.integers(len(irc))] if irc and u < a.p_ir else tc[r.integers(len(tc))]
 
@@ -355,7 +366,9 @@ def main():
         elif r.random() < .5:                                       # positive
             if (r.random() < (.35 if flap else a.p_synth)) or not tp:
                 k = draw(cam, r) if flap else pick(r)
-                im, hb = rdimg(C[k]); im = synth(im, hb, cuts_tr, r, True, facing.get(k, 0) if r.random() < .7 else 0, mask)
+                im, hb = rdimg(C[k])
+                if r.random() < a.p_carried and k not in facing: im = harmless(im, hb, sc_tr, tx_tr, r); known = 0.
+                else: im = synth(im, hb, cuts_tr, r, True, facing.get(k, 0) if r.random() < .7 else 0, mask)
             else:
                 k = draw(camp if flap else other, r)
                 im, hb = rdimg(P[k]); known = float(k in pbox)
@@ -367,6 +380,7 @@ def main():
             im, hb = rdimg(C[k])
             if r.random() < .35: im = synth(im, hb, cuts_tr, r, False)
             y = 0.
+            if a.p_carried and r.random() < .15: im = nearby(im, hb, sc_tr, tx_tr, r)
             if r.random() < a.p_safe:
                 if sf and r.random() < .15: k = sf[r.integers(len(sf))]; im, hb = rdimg(S[k])
                 else: im = harmless(im, hb, sc_tr, tx_tr, r)
