@@ -2,13 +2,31 @@ menu "Prey detector"
 
 choice PREY_BOARD
     prompt "Camera board"
-    default PREY_BOARD_ESP32S3_EYE
+    default PREY_BOARD_DFROBOT_AI_CAM
+    config PREY_BOARD_DFROBOT_AI_CAM
+        bool "DFRobot ESP32-S3 AI Camera (DFR1154, OV3660, IR)"
     config PREY_BOARD_ESP32S3_EYE
         bool "ESP32-S3-EYE / Freenove ESP32-S3-WROOM CAM (same pinout)"
     config PREY_BOARD_XIAO_S3_SENSE
         bool "Seeed XIAO ESP32S3 Sense"
     config PREY_BOARD_CUSTOM
         bool "Custom (edit camera_pins.h)"
+endchoice
+
+choice PREY_FRAME
+    prompt "Camera resolution"
+    default PREY_FRAME_UXGA if PREY_BOARD_DFROBOT_AI_CAM
+    default PREY_FRAME_XGA
+    help
+        Higher resolution lets the mouth be judged while the cat is still further away.
+        Wide-angle lenses (DFRobot: 160 degrees) need it most.
+        Choose a lower one if your camera module gives broken or very slow pictures.
+    config PREY_FRAME_UXGA
+        bool "1600x1200"
+    config PREY_FRAME_XGA
+        bool "1024x768"
+    config PREY_FRAME_VGA
+        bool "640x480"
 endchoice
 
 config PREY_LOCK_GPIO
@@ -38,7 +56,17 @@ config PREY_HOLD_SECONDS
 
 config PREY_IR_LED_GPIO
     int "Infra-red illuminator GPIO (-1 = none)"
+    default 47 if PREY_BOARD_DFROBOT_AI_CAM
     default -1
+
+config PREY_PIR_GPIO
+    int "PIR motion sensor GPIO, active high (-1 = none, always look)"
+    default -1
+
+config PREY_PIR_SECONDS
+    int "Seconds to keep looking after the last PIR trigger"
+    range 1 600
+    default 20
 
 config PREY_FLIP
     bool "Camera is mounted upside down"

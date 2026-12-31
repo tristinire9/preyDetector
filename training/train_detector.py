@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from common import flap_look, load_mobilenet, export_int8
+from common import flap_look, load_mobilenet, export_int8, night
 
 W, H, S = 192, 144, 8
 GW, GH = W // S, H // S
@@ -70,9 +70,11 @@ class Data:
         body, head = s.body[i], s.head[i]
         if train:
             hs = head if head is not None and len(head) else None
+            if hs is not None and s.group[i] == 0 and rng.random() < .2:      # daylight photo -> IR-lit
+                im = night(im[..., None].repeat(3, 2), hs[rng.integers(len(hs))], rng)[..., 0]
             if hs is not None:      # choose zoom by target head size: far cat .. face in lens
                 b = hs[rng.integers(len(hs))]
-                k = np.exp(rng.uniform(np.log(9), np.log(95))) / max(b[2] - b[0], b[3] - b[1], 1)
+                k = np.exp(rng.uniform(np.log(6), np.log(95))) / max(b[2] - b[0], b[3] - b[1], 1)
                 k = np.clip(k, .3 * W / w, 5)
                 fx, fy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
             else:
@@ -133,14 +135,18 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("data"); ap.add_argument("out"); ap.add_argument("--epochs", type=int, default=14)
     ap.add_argument("--per_epoch", type=int, default=12000); ap.add_argument("--weights", default=".")
-    ap.add_argument("--minutes", type=float, default=1e9)
+    ap.add_argument("--init", help="continue from these .keras weights")
     a = ap.parse_args()
     import tensorflow as tf
     d = Data(a.data); rng = np.random.default_rng(0); pool = ThreadPoolExecutor(2)
     tr, va = np.where(d.group == 0)[0], np.where(d.group == 1)[0]
-    cam = np.where(d.group == 2)[0]                     # flap-camera training frames, oversampled
-    print("train", len(tr), "flap", len(cam), "val", len(va), flush=True)
-    m = build(a.weights); print("params", m.count_params())
+    # group: 0 train, 1 validation, 2 flap-camera train, 3 held out, 4 real IR train, 5 IR validation,
+    # 6 cat-free windows that fooled an earlier model
+    cam, ir, va_ir, hard = (np.where(d.group == g)[0] for g in (2, 4, 5, 6))    # flap and IR frames are oversampled
+    print("train", len(tr), "flap", len(cam), "ir", len(ir), "val", len(va), len(va_ir), flush=True)
+    m = build(a.weights)
+    if a.init: m.load_weights(a.init)
+    print("params", m.count_params())
     steps, bs = a.per_epoch // 32, 32
     lr = tf.keras.optimizers.schedules.CosineDecay(1e-4, int(a.epochs * steps * .95), warmup_target=2e-3, warmup_steps=int(a.epochs * steps * .05), alpha=.01)
     opt = tf.keras.optimizers.AdamW(lr, weight_decay=1e-4)
@@ -164,8 +170,12 @@ if __name__ == "__main__":
         return lh, lb
 
     def validate(f):
+        for v in (va, va_ir):
+            if len(v): val_set(f, v)
+
+    def val_set(f, va):
         ok = {0: [], 1: []}; neg = {0: [], 1: []}
-        for x, hm, bx, mk, kn in batches(d, va, 32, np.random.default_rng(1), pool, False):
+        for x, hm, bx, mk, kn in batches(d, va, min(32, len(va)), np.random.default_rng(1), pool, False):
             ph, pb = f(x)
             for i in range(len(x)):
                 for c in (0, 1):
@@ -181,8 +191,9 @@ if __name__ == "__main__":
 
     t0 = time.time()
     for ep in range(a.epochs):
-        idx = rng.choice(tr, a.per_epoch - len(cam) * (8 if len(cam) else 0), replace=len(tr) < a.per_epoch)
-        idx = rng.permutation(np.r_[idx, np.repeat(cam, 8)]).astype(int)
+        nir, nh = a.per_epoch // 4 if len(ir) else 0, a.per_epoch // 8 if len(hard) else 0
+        idx = rng.choice(tr, a.per_epoch - len(cam) * 8 - nir - nh, replace=len(tr) < a.per_epoch)
+        idx = rng.permutation(np.r_[idx, np.repeat(cam, 8), rng.choice(ir, nir) if nir else [], rng.choice(hard, nh) if nh else []]).astype(int)
         L = [step(*map(tf.constant, b)) for b in batches(d, idx, bs, rng, pool)]
         print(ep, "hm %.3f box %.3f" % tuple(np.mean([[float(q) for q in l] for l in L[-150:]], 0)), f"{time.time()-t0:.0f}s", flush=True)
         if ep % 4 == 3 or ep == a.epochs - 1:
@@ -190,7 +201,7 @@ if __name__ == "__main__":
             validate(lambda x: [t.numpy() for t in m(x[..., None].astype(np.float32) / 127.5 - 1, training=False)])
             m.save(a.out + ".keras")
             if ep < a.epochs - 1: m.set_weights(bak)
-    rep = [d.sample(i, np.random.default_rng(int(i)), True)[0] for i in rng.permutation(np.r_[rng.choice(tr, 250), cam[:80]])]
+    rep = [d.sample(i, np.random.default_rng(int(i)), True)[0] for i in rng.permutation(np.r_[rng.choice(tr, 200), cam[:60], rng.choice(ir, 70) if len(ir) else []]).astype(int)]
     b = export_int8(m, rep, a.out + ".tflite")
     it = tf.lite.Interpreter(model_content=b, num_threads=4); it.allocate_tensors()
     I = it.get_input_details()[0]; O = sorted(it.get_output_details(), key=lambda o: o["shape"][-1])

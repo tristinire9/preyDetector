@@ -1,6 +1,6 @@
 // Two-stage cat / prey pipeline on TensorFlow Lite Micro.
-//   stage 1: 192x144 whole frame  -> cat body box + cat head box; a possible head is
-//            looked at again in a zoomed window of the full-resolution frame
+//   stage 1: 192x144 whole frame  -> cat body box + cat head box; possible heads are
+//            looked at again in zoomed windows of the full-resolution frame
 //   stage 2: 128x128 mouth region, cut from the FULL-resolution frame -> prey logit
 #pragma once
 #include <cstddef>
@@ -13,15 +13,18 @@ namespace prey {
 constexpr int kDetW = 192, kDetH = 144, kDetStride = 8;
 constexpr int kGridW = kDetW / kDetStride, kGridH = kDetH / kDetStride;
 constexpr int kClsSize = 128;
+constexpr int kMaxPeaks = 4;
 
 struct PipelineConfig {
-  float head_threshold = 0.45f;
-  // First-look heads above this get the zoomed second look, which then decides.
-  float candidate_threshold = 0.15f;
-  float body_threshold = 0.40f;
+  float head_threshold = 0.35f;
+  // Places above this in the first look are looked at again, enlarged, best first, until
+  // a head is confirmed or max_looks are used up. Each look costs one detector run.
+  float candidate_threshold = 0.10f;
+  int max_looks = 3;
+  float body_threshold = 0.50f;
   // Smaller heads carry too few mouth pixels to judge; wait for the cat to
   // come closer. In pixels of the source frame.
-  float min_head_px = 36.f;
+  float min_head_px = 28.f;
 };
 
 struct FrameResult {
@@ -48,7 +51,8 @@ class Pipeline {
   bool Classify(const uint8_t* crop, float* logit);
 
  private:
-  bool Detect(const Gray& f, float x0, float y0, float x1, float y1, Box* body, Box* head);
+  // Returns the number of head candidates written, or -1 on failure.
+  int Detect(const Gray& f, float x0, float y0, float x1, float y1, Box* body, Box* heads, int max_heads);
   PipelineConfig cfg_;
   uint32_t (*now_us_)() = nullptr;
   struct Net;  // hides the TFLite-Micro types, whose namespaces vary by version

@@ -76,6 +76,21 @@ def flap_look(g, rng, strength=1.0):
     return (np.clip(f, 0, 1) * 255).astype(np.uint8)
 
 
+def night(img, hb, rng):
+    """Turn a daylight photo into an IR-lit one: lamp falloff, blown-out fur, eye shine."""
+    g = to_gray(np.clip(img, 0, 255).astype(np.uint8), rng).astype(np.float32) / 255
+    x0, y0, x1, y1 = hb; s = max(x1 - x0, y1 - y0); cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    yy, xx = np.ogrid[:g.shape[0], :g.shape[1]]
+    d = np.sqrt((xx - cx - rng.normal(0, .25) * s) ** 2 + (yy - cy - rng.uniform(-.1, .5) * s) ** 2) / s
+    g = g * (rng.uniform(.03, .3) + rng.uniform(.8, 2.2) * np.exp(-(d / rng.uniform(.5, 1.1)) ** 2))
+    if rng.random() < .5:
+        r = max(1, int(rng.uniform(.025, .06) * s)); v = rng.uniform(.6, 1.3)
+        for sx in (-.2, .2):
+            e = np.zeros_like(g); cv2.circle(e, (int(cx + (sx + rng.normal(0, .02)) * s), int(cy + rng.uniform(.0, .06) * s)), r, 1., -1, cv2.LINE_AA)
+            g = np.maximum(g, v * cv2.GaussianBlur(e, (0, 0), max(.5, r * .4)))
+    return np.repeat((np.clip(g, 0, 1) * 255)[..., None], 3, 2)
+
+
 def load_mobilenet(alpha, shape, weights_dir):
     """MobileNetV1 with ImageNet weights, first convolution collapsed to one grey channel."""
     import tensorflow as tf

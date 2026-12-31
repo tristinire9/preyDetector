@@ -6,7 +6,7 @@ shaped the design.
 | Cue | What it looks like | Survives IR / greyscale? | How the design uses it |
 |---|---|---|---|
 | **Broken chin outline** | A clean cat has a smooth, rounded, roughly symmetric muzzle and chin. Prey breaks that outline below or beside it. | Yes, strongest cue | Crop is centred *below* the head centre so the area under the chin is always included |
-| **Hidden mouth line** | The inverted-Y of nose, lip line and chin is covered | Yes, if the head is about 40+ px | Crop is cut from the full 640x480 frame, not from the small detector image |
+| **Hidden mouth line** | The inverted-Y of nose, lip line and chin is covered | Yes, if the head is about 40+ px | Crop is cut from the full-resolution frame, not from the small detector image |
 | **Dangling thin parts** | Tail, legs, wing tips: thin lines hanging from the mouth, not radiating like whiskers | Yes | 128 px crop keeps them visible; composites add tails |
 | **Sideways bulk** | Birds and lizards stick out wider than the cheeks | Yes | Crop is 1.8 head-widths wide |
 | **Texture break** | Feather, scale or short fur against the cat's coat | Partly | Learned |

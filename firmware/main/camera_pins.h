@@ -1,6 +1,21 @@
 #pragma once
 #include "sdkconfig.h"
-#if CONFIG_PREY_BOARD_XIAO_S3_SENSE
+#if CONFIG_PREY_BOARD_DFROBOT_AI_CAM  // DFR1154; IR LEDs on GPIO 47
+#define PIN_XCLK 5
+#define PIN_SDA 8
+#define PIN_SCL 9
+#define PIN_D7 4
+#define PIN_D6 6
+#define PIN_D5 7
+#define PIN_D4 14
+#define PIN_D3 17
+#define PIN_D2 21
+#define PIN_D1 18
+#define PIN_D0 16
+#define PIN_VSYNC 1
+#define PIN_HREF 2
+#define PIN_PCLK 15
+#elif CONFIG_PREY_BOARD_XIAO_S3_SENSE
 #define PIN_XCLK 10
 #define PIN_SDA 40
 #define PIN_SCL 39

@@ -54,22 +54,25 @@ bool ShouldLock(prey::Verdict v) {
 }
 
 #if CONFIG_PREY_REPLAY
-// Runs the pipeline on 640x480 8-bit frames stored back to back in the "frames"
+// Runs the pipeline on 8-bit frames stored back to back in the "frames"
 // partition (host/make_frames.py writes them), without needing a camera.
 void Replay(prey::Pipeline& pipe) {
   const esp_partition_t* p =
       esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "frames");
-  constexpr size_t kFrame = 640 * 480;
-  uint8_t* buf = Alloc(kFrame, MALLOC_CAP_SPIRAM);
-  uint32_t head[4] = {0};  // magic, count
-  if (!p || !buf || esp_partition_read(p, 0, head, sizeof(head)) != ESP_OK || head[0] != 0x59455250) {
+  uint32_t head[4] = {0};  // magic, count, width, height
+  if (!p || esp_partition_read(p, 0, head, sizeof(head)) != ESP_OK || head[0] != 0x59455250 ||
+      !head[2] || !head[3] || head[2] > 1600 || head[3] > 1200) {
     ESP_LOGE(TAG, "no replay frames in flash");
     return;
   }
+  const int w = (int)head[2], h = (int)head[3];
+  const size_t kFrame = (size_t)w * h;
+  uint8_t* buf = Alloc(kFrame, MALLOC_CAP_SPIRAM);
+  if (!buf) { ESP_LOGE(TAG, "no memory for a replay frame"); return; }
   for (uint32_t i = 0; i < head[1] && 4096 + (i + 1) * kFrame <= p->size; ++i) {
     ESP_ERROR_CHECK(esp_partition_read(p, 4096 + i * kFrame, buf, kFrame));
     prey::FrameResult r;
-    const bool ok = pipe.Run({buf, 640, 480, 640}, &r);
+    const bool ok = pipe.Run({buf, w, h, w}, &r);
     printf("REPLAY %u ok=%d body=%.4f head=%.4f box=%.4f,%.4f,%.4f,%.4f judged=%d logit=%.4f ms=%u+%u\n",
            (unsigned)i, ok, r.body.score, r.head.score, r.head.x0, r.head.y0, r.head.x1, r.head.y1,
            r.has_logit, r.prey_logit, (unsigned)(r.detect_us / 1000), (unsigned)(r.classify_us / 1000));
@@ -83,7 +86,11 @@ void Replay(prey::Pipeline& pipe) {
 extern "C" void app_main() {
   ConfigureOutput(CONFIG_PREY_LOCK_GPIO, 0);
   SetLock(ShouldLock(prey::Verdict::kNoCat));
-  ConfigureOutput(CONFIG_PREY_IR_LED_GPIO, 1);
+  ConfigureOutput(CONFIG_PREY_IR_LED_GPIO, CONFIG_PREY_PIR_GPIO < 0);
+  if (CONFIG_PREY_PIR_GPIO >= 0) {
+    gpio_set_direction((gpio_num_t)CONFIG_PREY_PIR_GPIO, GPIO_MODE_INPUT);
+    gpio_set_pull_mode((gpio_num_t)CONFIG_PREY_PIR_GPIO, GPIO_PULLDOWN_ONLY);
+  }
 
   // Scratch first, while the largest internal RAM block is still free: internal SRAM
   // is several times faster than PSRAM.
@@ -113,7 +120,29 @@ extern "C" void app_main() {
   prey::Decision decision(dc);
   prey::Verdict last = prey::Verdict::kNoCat;
 
+  int64_t last_motion_us = 0;
+  bool awake = CONFIG_PREY_PIR_GPIO < 0;
   for (;;) {
+    if (CONFIG_PREY_PIR_GPIO >= 0) {
+      const int64_t now = esp_timer_get_time();
+      if (gpio_get_level((gpio_num_t)CONFIG_PREY_PIR_GPIO)) last_motion_us = now;
+      const bool want = last_motion_us && now - last_motion_us < CONFIG_PREY_PIR_SECONDS * 1000000LL;
+      if (want != awake) {
+        awake = want;
+        if (CONFIG_PREY_IR_LED_GPIO >= 0) gpio_set_level((gpio_num_t)CONFIG_PREY_IR_LED_GPIO, awake);
+        ESP_LOGI(TAG, "%s", awake ? "motion" : "idle");
+        // Frames already in the queue predate the light: drop them.
+        for (int i = 0; awake && i < 2; ++i)
+          if (camera_fb_t* old = esp_camera_fb_get()) esp_camera_fb_return(old);
+      }
+      if (!awake) {                       // keep the hold timer and the lock up to date
+        const prey::Verdict v = decision.Update((uint32_t)(now / 1000), false, false, 0.f);
+        SetLock(ShouldLock(v));
+        if (v != last) { ESP_LOGW(TAG, ">>> %s", prey::ToString(v)); last = v; }
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
+    }
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
     prey::FrameResult r;

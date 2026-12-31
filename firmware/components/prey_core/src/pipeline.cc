@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "tensorflow/lite/micro/micro_allocator.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
@@ -34,21 +35,33 @@ inline float Deq(const TfLiteTensor* t, int i) {
 }
 inline float Sigmoid(float x) { return 1.f / (1.f + std::exp(-x)); }
 
-// Best cell of one class. Only one cat matters at a flap, so no NMS is needed.
+// The k strongest, mutually distant cells of one class, best first. Returns how many.
 // Box channels per class: dx, dy (cells, from the cell centre), log w, log h (cells).
-Box Best(const TfLiteTensor* hm, const TfLiteTensor* bx, int cls) {
-  int best = 0, best_v = -129;
-  for (int i = 0; i < kGridW * kGridH; ++i) {
-    const int v = hm->data.int8[i * 2 + cls];
-    if (v > best_v) { best_v = v; best = i; }
+int Peaks(const TfLiteTensor* hm, const TfLiteTensor* bx, int cls, int k, Box* out) {
+  int cell[kMaxPeaks];
+  k = std::min(k, kMaxPeaks);
+  int n = 0;
+  for (; n < k; ++n) {
+    int best = -1, best_v = -129;
+    for (int i = 0; i < kGridW * kGridH; ++i) {
+      const int v = hm->data.int8[i * 2 + cls];
+      if (v <= best_v) continue;
+      bool near = false;
+      for (int j = 0; j < n && !near; ++j)
+        near = std::abs(i % kGridW - cell[j] % kGridW) < 4 && std::abs(i / kGridW - cell[j] / kGridW) < 4;
+      if (!near) { best_v = v; best = i; }
+    }
+    if (best < 0) break;
+    cell[n] = best;
+    const float cx = best % kGridW + 0.5f + Deq(bx, best * 8 + cls * 4 + 0);
+    const float cy = best / kGridW + 0.5f + Deq(bx, best * 8 + cls * 4 + 1);
+    const float w = std::exp(Deq(bx, best * 8 + cls * 4 + 2));
+    const float h = std::exp(Deq(bx, best * 8 + cls * 4 + 3));
+    auto f = [](float v, int d) { return std::min(1.f, std::max(0.f, v / d)); };
+    out[n] = {f(cx - w / 2, kGridW), f(cy - h / 2, kGridH), f(cx + w / 2, kGridW),
+              f(cy + h / 2, kGridH), Sigmoid(Deq(hm, best * 2 + cls))};
   }
-  const float cx = best % kGridW + 0.5f + Deq(bx, best * 8 + cls * 4 + 0);
-  const float cy = best / kGridW + 0.5f + Deq(bx, best * 8 + cls * 4 + 1);
-  const float w = std::exp(Deq(bx, best * 8 + cls * 4 + 2));
-  const float h = std::exp(Deq(bx, best * 8 + cls * 4 + 3));
-  auto n = [](float v, int d) { return std::min(1.f, std::max(0.f, v / d)); };
-  return {n(cx - w / 2, kGridW), n(cy - h / 2, kGridH), n(cx + w / 2, kGridW),
-          n(cy + h / 2, kGridH), Sigmoid(Deq(hm, best * 2 + cls))};
+  return n;
 }
 
 }  // namespace
@@ -101,37 +114,49 @@ bool Pipeline::Classify(const uint8_t* crop, float* logit) {
   return true;
 }
 
-bool Pipeline::Detect(const Gray& f, float x0, float y0, float x1, float y1, Box* body, Box* head) {
+int Pipeline::Detect(const Gray& f, float x0, float y0, float x1, float y1, Box* body,
+                     Box* heads, int max_heads) {
   // The input tensor is the same size as the image, so resample straight into it.
   uint8_t* in = det_->interp.input(0)->data.uint8;
   Resample(f, x0, y0, x1, y1, in, kDetW, kDetH);
   for (int i = 0; i < kDetW * kDetH; ++i) in[i] ^= 0x80;  // u8 -> s8 (v - 128)
-  if (det_->interp.Invoke() != kTfLiteOk) return false;
-  Box* out[2] = {body, head};
-  for (int c = 0; c < 2; ++c) {
-    if (!out[c]) continue;
-    const Box b = Best(det_->interp.output(hm_idx_), det_->interp.output(box_idx_), c);
+  if (det_->interp.Invoke() != kTfLiteOk) return -1;
+  const TfLiteTensor *hm = det_->interp.output(hm_idx_), *bx = det_->interp.output(box_idx_);
+  auto to_frame = [&](Box* b) {
     auto mx = [&](float v) { return std::min(1.f, std::max(0.f, (x0 + v * (x1 - x0)) / f.w)); };
     auto my = [&](float v) { return std::min(1.f, std::max(0.f, (y0 + v * (y1 - y0)) / f.h)); };
-    *out[c] = {mx(b.x0), my(b.y0), mx(b.x1), my(b.y1), b.score};
-  }
-  return true;
+    *b = {mx(b->x0), my(b->y0), mx(b->x1), my(b->y1), b->score};
+  };
+  if (body) { Peaks(hm, bx, 0, 1, body); to_frame(body); }
+  const int n = Peaks(hm, bx, 1, max_heads, heads);
+  for (int i = 0; i < n; ++i) to_frame(heads + i);
+  return n;
 }
 
 bool Pipeline::Run(const Gray& f, FrameResult* r) {
   *r = FrameResult{};
   const uint32_t t0 = now_us_ ? now_us_() : 0;
-  if (!Detect(f, 0, 0, f.w, f.h, &r->body, &r->head)) return false;
-  if (r->head.score >= cfg_.candidate_threshold) {
-    // Window in which the head would be about a quarter of the width.
-    const float hw = (r->head.x1 - r->head.x0) * f.w, hh = (r->head.y1 - r->head.y0) * f.h;
-    const float w = std::max(4.f * std::max(hw, hh), 0.25f * f.w), h = w * kDetH / kDetW;
-    if (w < 0.8f * f.w) {
-      const float cx = (r->head.x0 + r->head.x1) * 0.5f * f.w, cy = (r->head.y0 + r->head.y1) * 0.5f * f.h;
+  // First look: whole frame. Far away, a whole cat can resemble one head, and clutter can
+  // outscore the cat, so the best few places are then looked at again, enlarged, in the
+  // full-resolution frame. The search stops as soon as a head is confirmed.
+  Box c[kMaxPeaks];
+  const int n = Detect(f, 0, 0, f.w, f.h, &r->body, c, std::min(cfg_.max_looks, kMaxPeaks));
+  if (n < 1) return false;
+  auto size = [&](const Box& b) { return std::max((b.x1 - b.x0) * f.w, (b.y1 - b.y0) * f.h); };
+  r->head = c[0];
+  const bool near = size(c[0]) >= 0.2f * f.w;      // already large: a zoom adds nothing
+  if (!(near && c[0].score >= cfg_.head_threshold)) {
+    if (!near) r->head.score = 0.f;                // small heads count only once confirmed
+    for (int i = 0; i < n && c[i].score >= cfg_.candidate_threshold; ++i) {
+      const float w = std::min(std::max(4.f * size(c[i]), 0.25f * f.w), 0.5f * f.w), h = w * kDetH / kDetW;
+      const float cx = (c[i].x0 + c[i].x1) * 0.5f * f.w, cy = (c[i].y0 + c[i].y1) * 0.5f * f.h;
       const float x0 = std::min(std::max(cx - w / 2, 0.f), f.w - w);
       const float y0 = h >= f.h ? (f.h - h) / 2 : std::min(std::max(cy - h / 2, 0.f), f.h - h);
-      if (!Detect(f, x0, y0, x0 + w, y0 + h, nullptr, &r->head)) return false;
+      Box z;
+      if (Detect(f, x0, y0, x0 + w, y0 + h, nullptr, &z, 1) < 1) return false;
       r->zoomed = true;
+      if (z.score > r->head.score) r->head = z;
+      if (r->head.score >= cfg_.head_threshold) break;
     }
   }
   r->has_body = r->body.score >= cfg_.body_threshold;

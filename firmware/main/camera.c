@@ -13,7 +13,13 @@ esp_err_t camera_start(void) {
       .xclk_freq_hz = 20000000,
       .ledc_timer = LEDC_TIMER_0, .ledc_channel = LEDC_CHANNEL_0,
       .pixel_format = PIXFORMAT_GRAYSCALE,
+#if CONFIG_PREY_FRAME_UXGA
+      .frame_size = FRAMESIZE_UXGA,
+#elif CONFIG_PREY_FRAME_XGA
+      .frame_size = FRAMESIZE_XGA,
+#else
       .frame_size = FRAMESIZE_VGA,
+#endif
       .fb_count = 2,
       .fb_location = CAMERA_FB_IN_PSRAM,
       .grab_mode = CAMERA_GRAB_LATEST,

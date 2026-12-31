@@ -6,15 +6,16 @@ pixels is encoded in the file name: <id>__x0_y0_x1_y1.jpg
 
 Folders under --root: clean/ (cats, nothing in mouth), prey/ (real prey), and cut/ (RGBA prey
 cut-outs). List files val_clean.txt / val_prey.txt name crops held out of training;
+facing.json optionally maps file names to -1 / 1 (cat clearly turned left / right);
 hard.txt optionally lists clean crops an earlier model mistook for prey.
 """
-import argparse, glob, os, time
+import argparse, glob, json, os, time
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
 
-from common import export_int8, flap_look, load_mobilenet, stretch, to_gray
+from common import export_int8, flap_look, load_mobilenet, night, stretch, to_gray
 
 N = 128
 
@@ -57,19 +58,24 @@ def paste(img, cut, cx, cy, size, ang, rng, top_fade=0., clip_above=None):
     return img * (1 - a) + c * a
 
 
-def synth(img, hb, cuts, rng, at_mouth):
-    """Prey at the mouth (positive) or the same cut-out elsewhere (hard negative)."""
+def synth(img, hb, cuts, rng, at_mouth, side=0):
+    """Prey at the mouth (positive) or the same cut-out elsewhere (hard negative).
+    side = -1 / 1: the cat faces left / right, so its muzzle is off-centre."""
     x0, y0, x1, y1 = hb
     s, cx = max(x1 - x0, y1 - y0), (x0 + x1) / 2
     img = img.astype(np.float32)
     cut = cuts[rng.integers(len(cuts))]
     if at_mouth:
         mx, my = cx + rng.normal(0, .05) * s, y1 - rng.uniform(.06, .17) * (y1 - y0)
-        size = s * np.exp(rng.uniform(np.log(.38), np.log(1.15)))
+        size = s * np.exp(rng.uniform(np.log(.28), np.log(1.15)))
         ang = rng.uniform(0, 360)
         off = rng.uniform(.0, .42) * size            # held near its middle or by one end
         phi = rng.normal(np.pi / 2, .75)             # hangs down, sometimes sticks out sideways
-        img = paste(img, cut, mx + off * np.cos(phi), my + max(.04 * s, off * np.sin(phi)), size, ang, rng, .05 * s, my - .03 * s)
+        top = my - .03 * s
+        if side:
+            mx, my = cx + side * rng.uniform(.05, .4) * s, y1 - rng.uniform(.08, .36) * (y1 - y0)
+            top = my - rng.uniform(.03, .25) * s
+        img = paste(img, cut, mx + off * np.cos(phi), my + max(.04 * s, off * np.sin(phi)), size, ang, rng, .05 * s, top)
         if rng.random() < .3:                        # tail or leg dangling
             p = [np.array([mx + rng.normal(0, .1) * s, my + .1 * s])]
             v = np.array([rng.normal(0, .06), rng.uniform(.05, .12)]) * s
@@ -105,7 +111,7 @@ def collar(img, hb, rng):
     return img
 
 
-def view(img, hb, rng, train=True):
+def view(img, hb, rng, train=True, look=.7):
     """256 crop -> the 128 px network input, exactly framed as MouthRegion when train=False."""
     k = 128 / (256 * 1.8 / 2.6)
     if train:
@@ -120,11 +126,15 @@ def view(img, hb, rng, train=True):
     if train and rng.random() < .5:                 # distant cat: few real pixels
         q = rng.uniform(.18, .6)
         g = cv2.resize(cv2.resize(g, None, fx=q, fy=q, interpolation=cv2.INTER_AREA), (256, 256), interpolation=cv2.INTER_LINEAR)
-        if rng.random() < .3:                        # video compression smears fine texture
-            g = cv2.medianBlur(g, 5) if rng.random() < .4 else cv2.imdecode(cv2.imencode(".jpg", g, [1, int(rng.integers(8, 45))])[1], 0)
+    if train and rng.random() < .35:                # video codecs and denoisers smear fine texture
+        u = rng.random()
+        if u < .35: g = cv2.medianBlur(g, int(rng.choice([5, 7])))
+        elif u < .65: g = cv2.bilateralFilter(g, 7, rng.uniform(25, 70), 4)
+        else: g = cv2.imdecode(cv2.imencode(".jpg", g, [1, int(rng.integers(8, 45))])[1], 0)
+        if rng.random() < .4: g = cv2.addWeighted(g, 2.2, cv2.GaussianBlur(g, (0, 0), 2), -1.2, 0)   # in-camera sharpening
     o = cv2.warpAffine(cv2.GaussianBlur(g, (0, 0), .5), M, (N, N), borderValue=0)
     if train:
-        d = flap_look(o, rng, .7)
+        d = flap_look(o, rng, look)
         if ((d > 8) & (d < 247)).mean() > .5 or rng.random() < .1:    # drop unreadable results
             o = d
     return stretch(o)
@@ -149,6 +159,9 @@ def main():
     ap.add_argument("--alpha", type=float, default=.5); ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--per_epoch", type=int, default=8000); ap.add_argument("--weights", default=".")
     ap.add_argument("--p_synth", type=float, default=.6, help="share of positives that are composites")
+    ap.add_argument("--p_ir", type=float, default=.22, help="share of cats taken from real IR/trail-camera crops (ir*.jpg)")
+    ap.add_argument("--p_night", type=float, default=.25, help="share of daylight photos re-lit as IR")
+    ap.add_argument("--init", help="continue from these .keras weights")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     import tensorflow as tf
@@ -165,29 +178,42 @@ def main():
     hard = [k for k in rd("hard.txt") if k in C and k not in vc]   # clean cats an earlier model got wrong
     print(f"hard {len(hard)} clean {len(tc)} (+{len(vc)} val)  prey {len(tp)} (+{len(vp)} val)  flap {len(cam)}/{len(camp)}  cut-outs {len(cuts)}", flush=True)
 
+    irc = [k for k in tc if k.startswith("ir")]; print("ir clean", len(irc), "ir prey", sum(k.startswith("ir") for k in tp))
+
+    facing = json.load(open(f"{a.root}/facing.json")) if os.path.exists(f"{a.root}/facing.json") else {}
+    turned = [k for k in tc if k in facing]; print("turned heads", len(turned))
+
+    def pick(r):
+        if turned and r.random() < .18: return turned[r.integers(len(turned))]
+        u = r.random()
+        return irc[r.integers(len(irc))] if irc and u < a.p_ir else cam[r.integers(len(cam))] if cam and u > .94 else tc[r.integers(len(tc))]
+
     def item(seed):
-        r = np.random.default_rng(seed)
+        r = np.random.default_rng(seed); k, look = "", .7
         if r.random() < .5:                                       # positive
             if r.random() < a.p_synth or not tp:
-                k = cam[r.integers(len(cam))] if cam and r.random() < .06 else tc[r.integers(len(tc))]
-                im, hb = rdimg(C[k]); im = synth(im, hb, cuts_tr, r, True)
+                k = pick(r)
+                im, hb = rdimg(C[k]); im = synth(im, hb, cuts_tr, r, True, facing.get(k, 0) if r.random() < .7 else 0)
             else:
                 k = camp[r.integers(len(camp))] if camp and r.random() < .2 else tp[r.integers(len(tp))]
                 im, hb = rdimg(P[k])
             y = 1.
         else:
-            k = cam[r.integers(len(cam))] if cam and r.random() < .06 else tc[r.integers(len(tc))]
+            k = pick(r)
             im, hb = rdimg(C[k])
-            if hard and r.random() < .2: im, hb = rdimg(C[hard[r.integers(len(hard))]])
+            if hard and r.random() < .2: k = hard[r.integers(len(hard))]; im, hb = rdimg(C[k])
             if r.random() < .35: im = synth(im, hb, cuts_tr, r, False)
             y = 0.
         if r.random() < .12: im = collar(im, hb, r)
-        v = view(im, hb, r)
+        if not k.startswith(("ir", "flap")) and r.random() < a.p_night: im = night(im, hb, r); look = .3
+        v = view(im, hb, r, look=look)
         if r.random() < .15:                                      # cutout: no single cue suffices
             x, yy, q = *r.integers(0, 100, 2), int(r.integers(10, 32)); v = v.copy(); v[yy:yy + q, x:x + q] = r.integers(0, 256)
         return v, y
 
-    m = build(a.alpha, a.weights); print("params", m.count_params())
+    m = build(a.alpha, a.weights)
+    if a.init: m.set_weights(tf.keras.models.load_model(a.init, compile=False).get_weights())
+    print("params", m.count_params())
     bs, steps = 32, a.per_epoch // 32
     opt = tf.keras.optimizers.AdamW(tf.keras.optimizers.schedules.CosineDecay(5e-5, int(a.epochs * steps * .95), warmup_target=7e-4, warmup_steps=int(a.epochs * steps * .05), alpha=.01), weight_decay=1e-3)
     ema = [tf.Variable(w) for w in m.weights]
@@ -209,6 +235,11 @@ def main():
     ev["val clean"] = [view(*rdimg(C[k]), r1, False) for k in vcl]
     ev["val synth prey"] = [view(synth(*rdimg(C[k]), cuts_va, r1, True), None, r1, False) for k in vcl[:400]]
     ev["val synth decoy"] = [view(synth(*rdimg(C[k]), cuts_va, r1, False), None, r1, False) for k in vcl[:400]]
+
+    vir = [k for k in sorted(vc) if k in C and k.startswith("ir")]
+    if vir:
+        ev["val ir clean"] = [view(*rdimg(C[k]), r1, False) for k in vir]
+        ev["val ir synth prey"] = [view(synth(*rdimg(C[k]), cuts_va, r1, True), None, r1, False) for k in vir]
 
     def report(f, tag):
         S = {k: f(np.stack(v)) for k, v in ev.items() if v}
