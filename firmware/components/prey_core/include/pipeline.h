@@ -21,7 +21,11 @@ struct PipelineConfig {
   // a head is confirmed or max_looks are used up. Each look costs one detector run.
   float candidate_threshold = 0.10f;
   int max_looks = 3;
-  bool mirror = true;   // also judge the mirrored mouth crop (doubles that step's time)
+  bool mirror = true;   // also judge the mirrored mouth crop (doubles that step's time)...
+  float sure_prey = 1e9f, sure_clear = -1e9f;  // ...unless the first logit is beyond one of these
+  // After finding a head, look for it near its last place in up to this many following
+  // pictures before searching the whole frame again. 0: every picture stands alone.
+  int follow = 0;
   float body_threshold = 0.50f;
   // Smaller heads carry too few mouth pixels to judge; wait for the cat to
   // come closer. In pixels of the source frame.
@@ -32,6 +36,7 @@ struct FrameResult {
   bool has_body, has_head, has_logit, zoomed;
   Box body, head;
   float prey_logit;            // > 0 leans prey
+  uint8_t detector_runs, prey_runs;
   uint32_t detect_us, classify_us;
 };
 
@@ -55,6 +60,9 @@ class Pipeline {
   // Returns the number of head candidates written, or -1 on failure.
   int Detect(const Gray& f, float x0, float y0, float x1, float y1, Box* body, Box* heads, int max_heads);
   PipelineConfig cfg_;
+  uint8_t* crop_ = nullptr;   // the mouth crop, kept for its mirror image
+  Box last_head_{};
+  int follow_left_ = 0;
   uint32_t (*now_us_)() = nullptr;
   struct Net;  // hides the TFLite-Micro types, whose namespaces vary by version
   Net* det_ = nullptr;

@@ -38,6 +38,8 @@ It has the plain network, without the prey map that `train_prey.py` now builds.
 | Tried | Result on the tuning pictures |
 |---|---|
 | Judging the crop and its mirror image, then averaging | clearly better, shipped |
+| Skipping the mirror image when the first look gives > 1.5 or < -2.5 | no verdict changed on 520 tuning and 347 test pictures; saves 34% and 48% of second looks; shipped |
+| Looking near the last head first (up to 2 pictures) | simulated walks: no head lost, 2.2 -> 1.6 detector runs per found head; the few verdict changes were close calls, both ways; shipped |
 | Also predicting *where* the prey is (now in `train_prey.py`), transplanting real prey onto other cats, replacing the background | no better than the shipped model, not used |
 | Averaging the weights of several versions | no better, not used |
 | Training longer | levelled off |

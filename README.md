@@ -43,9 +43,12 @@ photo where there is no clip; its pictures are averaged, much like the firmware 
 * The frame-by-frame decision logic was not run on real video.
 * In the emulator, 8 of 8 pictures gave the same decision as on the PC; the largest mouth score difference was 0.02.
 * The live camera, the PIR input and Espressif's S3 vector kernels are untested: the emulator has none of them.
-* Speed is **not measured**. My estimate is 0.4 s to find a head (up to 0.8 s when unsure) plus 0.8 s to judge the
-  mouth twice (as seen and mirrored), so a picture every 1.2 to 1.6 s. The self-test below prints the real figure. If it
-  is too slow, `mirror = false` in `pipeline.h` halves the mouth step at some cost in accuracy.
+* Speed is **not measured on a board**. From Espressif's published figures for similar networks I expect very roughly
+  0.3 to 0.7 s per picture. The self-test below prints the real figure (for unrelated pictures, so without the
+  head-following shortcut).
+  What keeps it quick: the networks use both cores and read their weights from PSRAM, a head that was just found is
+  looked for near its last place first, and the mirrored second look is skipped when the first is clear-cut.
+  The log says `networks run on both cores` at start-up; if it says one core, something is wrong with the build.
 
 What limits the mouth question is the **variety of cats and homes seen carrying prey**. Training longer, and a second
 model that also had to locate the prey, did no better.

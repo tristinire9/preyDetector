@@ -22,6 +22,10 @@ static void ImageOps() {
   CHECK(!memcmp(e.data(), img.data(), e.size()));
   prey::Resample(g, 700, 500, 800, 600, d.data(), 100, 100);
   for (int i = 0; i < 10000; ++i) CHECK(d[i] == 0);
+  // A region starting exactly on the right border still sees the one replicated pixel.
+  std::vector<uint8_t> flat(640 * 480, 100);
+  prey::Resample({flat.data(), 640, 480, 640}, 640, 100, 740, 200, d.data(), 100, 100);
+  CHECK(d[0] == 100 && d[1] == 0);
   // Stretch: a dim ramp fills the range; a flat image is left alone.
   std::vector<uint8_t> s(10000);
   for (int i = 0; i < 10000; ++i) s[i] = 20 + i % 40;

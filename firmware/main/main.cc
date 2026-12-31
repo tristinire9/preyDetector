@@ -1,12 +1,14 @@
 // Cat-flap prey detector: camera -> two-stage int8 networks -> verdict -> lock.
 #include <cinttypes>
 #include <cstdio>
+#include <cstring>
 
 #include "camera.h"
 #include "decision.h"
 #include "driver/gpio.h"
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
+#include "esp_nn_multicore.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
@@ -15,7 +17,9 @@
 #include "pipeline.h"
 
 extern const uint8_t det_start[] asm("_binary_detector_tflite_start");
+extern const uint8_t det_end[] asm("_binary_detector_tflite_end");
 extern const uint8_t cls_start[] asm("_binary_prey_tflite_start");
+extern const uint8_t cls_end[] asm("_binary_prey_tflite_end");
 
 namespace {
 constexpr char TAG[] = "prey";
@@ -27,6 +31,14 @@ uint32_t NowUs() { return (uint32_t)esp_timer_get_time(); }
 
 uint8_t* Alloc(size_t n, uint32_t caps) {
   return (uint8_t*)heap_caps_aligned_alloc(16, n, caps | MALLOC_CAP_8BIT);
+}
+
+// The networks read their weights from here on every run, and PSRAM is faster than flash.
+const uint8_t* InPsram(const uint8_t* start, const uint8_t* end) {
+  uint8_t* copy = Alloc(end - start, MALLOC_CAP_SPIRAM);
+  if (!copy) { ESP_LOGW(TAG, "no PSRAM for a model: reading it from flash (slower)"); return start; }
+  memcpy(copy, start, end - start);
+  return copy;
 }
 
 void ConfigureOutput(int pin, int level) {
@@ -99,9 +111,18 @@ extern "C" void app_main() {
   ESP_LOGI(TAG, "scratch: %u KB in %s", (unsigned)(kScratch / 1024), scratch ? "internal RAM" : "PSRAM (slower)");
   if (!scratch) scratch = Alloc(kScratch, MALLOC_CAP_SPIRAM);
   uint8_t* persistent = Alloc(kPersistent, MALLOC_CAP_SPIRAM);
+  // Let the heavier layers use both cores. Results are identical to using one.
+  esp_nn_dual_core_enable();
+  ESP_LOGI(TAG, "networks run on %s", esp_nn_dual_core_active() ? "both cores" : "one core (slower)");
+  // Shortcuts that save time without changing verdicts (measured; see training/README.md).
+  prey::PipelineConfig cfg;
+  cfg.sure_prey = 1.5f; cfg.sure_clear = -2.5f;
+#if !CONFIG_PREY_REPLAY   // replayed pictures are unrelated to each other
+  cfg.follow = 2;
+#endif
   if (!scratch || !persistent ||
-      !pipe.Init(det_start, cls_start, scratch, kScratch, persistent, kPersistent,
-                 prey::PipelineConfig{}, NowUs)) {
+      !pipe.Init(InPsram(det_start, det_end), InPsram(cls_start, cls_end), scratch, kScratch, persistent, kPersistent,
+                 cfg, NowUs)) {
     ESP_LOGE(TAG, "model setup failed (PSRAM disabled, or kScratch too small for a new model?)");
     return;
   }

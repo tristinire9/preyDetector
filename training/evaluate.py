@@ -34,9 +34,9 @@ class Pipe:
         assert lib().prey_init(_p(s.m[0]), _p(s.m[1]), _F(head_thr), _F(body_thr), _F(min_head), _F(cand), scratch_kb, persistent_kb), "init failed"
 
     def __call__(s, g):
-        o = np.zeros(13, np.float32)
+        o = np.zeros(15, np.float32)
         assert lib().prey_run(_p(g), g.shape[1], g.shape[0], _p(o))
-        return dict(body=o[:4], body_s=o[4], head=o[5:9], head_s=o[9], has=bool(o[10]), logit=float(o[11]), zoom=bool(o[12]), cat=bool(o[4] >= s.thr[1] or o[9] >= s.thr[0]))
+        return dict(body=o[:4], body_s=o[4], head=o[5:9], head_s=o[9], has=bool(o[10]), logit=float(o[11]), zoom=bool(o[12]), runs=(int(o[13]), int(o[14])), cat=bool(o[4] >= s.thr[1] or o[9] >= s.thr[0]))
 
 
 def main():

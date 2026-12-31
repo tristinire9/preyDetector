@@ -93,7 +93,11 @@ bool Pipeline::Init(const uint8_t* dm, const uint8_t* cm, uint8_t* scratch, size
                     uint32_t (*now_us)()) {
   cfg_ = cfg;
   now_us_ = now_us;
-  const size_t half = ps / 2 & ~(size_t)15;
+  constexpr size_t kCrop = kClsSize * kClsSize;
+  if (ps < kCrop) return false;
+  crop_ = persistent;
+  persistent += kCrop;
+  const size_t half = (ps - kCrop) / 2 & ~(size_t)15;
   det_ = Net::Make(dm, scratch, ss, persistent, half);
   cls_ = Net::Make(cm, scratch, ss, persistent + half, half);
   if (!det_ || !cls_ || det_->interp.outputs_size() != 2) return false;
@@ -136,29 +140,49 @@ int Pipeline::Detect(const Gray& f, float x0, float y0, float x1, float y1, Box*
 bool Pipeline::Run(const Gray& f, FrameResult* r) {
   *r = FrameResult{};
   const uint32_t t0 = now_us_ ? now_us_() : 0;
-  // First look: whole frame. Far away, a whole cat can resemble one head, and clutter can
-  // outscore the cat, so the best few places are then looked at again, enlarged, in the
-  // full-resolution frame. The search stops as soon as a head is confirmed.
-  Box c[kMaxPeaks];
-  const int n = Detect(f, 0, 0, f.w, f.h, &r->body, c, std::min(cfg_.max_looks, kMaxPeaks));
-  if (n < 1) return false;
   auto size = [&](const Box& b) { return std::max((b.x1 - b.x0) * f.w, (b.y1 - b.y0) * f.h); };
-  r->head = c[0];
-  const bool near = size(c[0]) >= 0.2f * f.w;      // already large: a zoom adds nothing
-  if (!(near && c[0].score >= cfg_.head_threshold)) {
-    if (!near) r->head.score = 0.f;                // small heads count only once confirmed
-    for (int i = 0; i < n && c[i].score >= cfg_.candidate_threshold; ++i) {
-      const float w = std::min(std::max(4.f * size(c[i]), 0.25f * f.w), 0.5f * f.w), h = w * kDetH / kDetW;
-      const float cx = (c[i].x0 + c[i].x1) * 0.5f * f.w, cy = (c[i].y0 + c[i].y1) * 0.5f * f.h;
-      const float x0 = std::min(std::max(cx - w / 2, 0.f), f.w - w);
-      const float y0 = h >= f.h ? (f.h - h) / 2 : std::min(std::max(cy - h / 2, 0.f), f.h - h);
-      Box z;
-      if (Detect(f, x0, y0, x0 + w, y0 + h, nullptr, &z, 1) < 1) return false;
-      r->zoomed = true;
-      if (z.score > r->head.score) r->head = z;
-      if (r->head.score >= cfg_.head_threshold) break;
-    }
+  auto near = [&](const Box& b) { return size(b) >= 0.2f * f.w; };  // already large: a zoom adds nothing
+  auto zoom = [&](const Box& b, Box* z) {                           // look again around b, enlarged
+    const float w = std::min(std::max(4.f * size(b), 0.25f * f.w), 0.5f * f.w), h = w * kDetH / kDetW;
+    const float cx = (b.x0 + b.x1) * 0.5f * f.w, cy = (b.y0 + b.y1) * 0.5f * f.h;
+    const float x0 = std::min(std::max(cx - w / 2, 0.f), f.w - w);
+    const float y0 = h >= f.h ? (f.h - h) / 2 : std::min(std::max(cy - h / 2, 0.f), f.h - h);
+    r->zoomed = true;
+    ++r->detector_runs;
+    return Detect(f, x0, y0, x0 + w, y0 + h, nullptr, z, 1) >= 1;
+  };
+  // The head was here a moment ago: one look there usually settles it.
+  bool found = false;
+  if (follow_left_ > 0) {
+    --follow_left_;
+    Box z;
+    if (!zoom(last_head_, &z)) return false;
+    // A head filling the window is cut off or closer than it seems: use the whole frame.
+    if (z.score >= cfg_.head_threshold && !near(z)) { r->head = z; found = true; }
+    else follow_left_ = 0;
   }
+  if (!found) {
+    // First look: whole frame. Far away, a whole cat can resemble one head, and clutter can
+    // outscore the cat, so the best few places are then looked at again, enlarged, in the
+    // full-resolution frame. The search stops as soon as a head is confirmed.
+    Box c[kMaxPeaks];
+    ++r->detector_runs;
+    const int n = Detect(f, 0, 0, f.w, f.h, &r->body, c, std::min(cfg_.max_looks, kMaxPeaks));
+    if (n < 1) return false;
+    r->head = c[0];
+    if (!(near(c[0]) && c[0].score >= cfg_.head_threshold)) {
+      if (!near(c[0])) r->head.score = 0.f;        // small heads count only once confirmed
+      for (int i = 0; i < n && c[i].score >= cfg_.candidate_threshold; ++i) {
+        Box z;
+        if (!zoom(c[i], &z)) return false;
+        if (z.score > r->head.score) r->head = z;
+        if (r->head.score >= cfg_.head_threshold) break;
+      }
+    }
+    // A near head needs only the whole-frame look, so there is nothing to save by following it.
+    if (r->head.score >= cfg_.head_threshold && !near(r->head)) follow_left_ = cfg_.follow;
+  }
+  last_head_ = r->head;
   r->has_body = r->body.score >= cfg_.body_threshold;
   r->has_head = r->head.score >= cfg_.head_threshold;
   const uint32_t t1 = now_us_ ? now_us_() : 0;
@@ -168,19 +192,18 @@ bool Pipeline::Run(const Gray& f, FrameResult* r) {
   if (r->has_head && head_px >= cfg_.min_head_px) {
     float x0, y0, x1, y1;
     MouthRegion(r->head, f.w, f.h, &x0, &y0, &x1, &y1);
-    uint8_t* c = cls_->interp.input(0)->data.uint8;
-    // Judge the mouth and its mirror image: averaging the two is clearly more reliable.
-    const int looks = cfg_.mirror ? 2 : 1;
-    float sum = 0;
-    for (int m = 0; m < looks; ++m) {
-      Resample(f, x0, y0, x1, y1, c, kClsSize, kClsSize);  // again: Invoke reuses the input's memory
-      if (m) for (int y = 0; y < kClsSize; ++y) std::reverse(c + y * kClsSize, c + (y + 1) * kClsSize);
-      StretchContrast(c, kClsSize * kClsSize);
+    Resample(f, x0, y0, x1, y1, crop_, kClsSize, kClsSize);
+    StretchContrast(crop_, kClsSize * kClsSize);
+    if (!Classify(crop_, &r->prey_logit)) return false;
+    r->prey_runs = 1;
+    // Judge the mirror image too: averaging the two is clearly more reliable.
+    if (cfg_.mirror && r->prey_logit < cfg_.sure_prey && r->prey_logit > cfg_.sure_clear) {
+      for (int y = 0; y < kClsSize; ++y) std::reverse(crop_ + y * kClsSize, crop_ + (y + 1) * kClsSize);
       float logit;
-      if (!Classify(c, &logit)) return false;
-      sum += logit;
+      if (!Classify(crop_, &logit)) return false;
+      r->prey_logit = (r->prey_logit + logit) / 2;
+      r->prey_runs = 2;
     }
-    r->prey_logit = sum / looks;
     r->has_logit = true;
     r->classify_us = (now_us_ ? now_us_() : 0) - t1;
   }

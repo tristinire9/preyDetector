@@ -2,47 +2,78 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace prey {
 
+// Averages a grid of bilinear samples per output pixel, in whole numbers. Rows and columns
+// are independent, so each source row is reduced once to one sum per output column and then
+// shared by every output row that needs it: several times less work than sampling directly.
 void Resample(const Gray& s, float x0, float y0, float x1, float y1,
               uint8_t* dst, int dw, int dh) {
   const float sx = (x1 - x0) / dw, sy = (y1 - y0) / dh;
   // Sample grid per output pixel: enough points that no source pixel is skipped.
   const int nx = std::min(8, std::max(1, (int)std::ceil(sx)));
   const int ny = std::min(8, std::max(1, (int)std::ceil(sy)));
-  const int norm = nx * ny * 65536;
+  const uint32_t norm = nx * ny * 65536u;
   const int fx_step = (int)(sx / nx * 256.f), fy_step = (int)(sy / ny * 256.f);
-  auto px = [&](int x, int y) -> int {
-    // Replicate one pixel so interpolation does not darken the frame border.
-    if (x == -1) x = 0; else if (x == s.w) x = s.w - 1;
-    if (y == -1) y = 0; else if (y == s.h) y = s.h - 1;
-    if (x < 0 || y < 0 || x >= s.w || y >= s.h) return 0;
-    return s.data[y * s.stride + x];
+  // Replicate one pixel so interpolation does not darken the frame border; black beyond it.
+  auto inside = [](int v, int n) { return v == -1 ? 0 : v == n ? n - 1 : v < 0 || v > n ? -1 : v; };
+
+  struct Column { int first; int count; };
+  const int span = ((nx - 1) * fx_step >> 8) + 3;
+  std::vector<Column> col(dw);
+  std::vector<uint16_t> weight(dw * span);
+  for (int i = 0; i < dw; ++i) {
+    const int fx0 = (int)std::floor((x0 + i * sx + sx / nx * 0.5f - 0.5f) * 256.f);
+    uint16_t* w = &weight[i * span];
+    const int first = std::min(std::max(0, fx0 >> 8), s.w - 1);
+    int count = 0;
+    auto add = [&](int x, int v) {
+      x = inside(x, s.w);
+      if (x < 0 || !v) return;
+      w[x - first] += v;
+      count = std::max(count, x - first + 1);
+    };
+    for (int a = 0; a < nx; ++a) {
+      const int fx = fx0 + a * fx_step;
+      add(fx >> 8, 256 - (fx & 255));
+      add((fx >> 8) + 1, fx & 255);
+    }
+    col[i] = {first, count};
+  }
+
+  std::vector<uint32_t> sums(2 * dw), acc(dw);
+  int held[2] = {-1, -1};  // source rows whose sums are kept; a row lives in slot (row & 1)
+  auto row = [&](int y) -> const uint32_t* {
+    uint32_t* out = &sums[(y & 1) * dw];
+    if (held[y & 1] == y) return out;
+    held[y & 1] = y;
+    const uint8_t* p = s.data + y * s.stride;
+    const uint16_t* w = weight.data();
+    for (int i = 0; i < dw; ++i, w += span) {
+      const uint8_t* q = p + col[i].first;
+      uint32_t v = 0;
+      for (int k = 0, n = col[i].count; k < n; ++k) v += q[k] * w[k];
+      out[i] = v;
+    }
+    return out;
   };
   for (int j = 0; j < dh; ++j) {
     const int fy0 = (int)std::floor((y0 + j * sy + sy / ny * 0.5f - 0.5f) * 256.f);
-    for (int i = 0; i < dw; ++i) {
-      const int fx0 = (int)std::floor((x0 + i * sx + sx / nx * 0.5f - 0.5f) * 256.f);
-      int64_t acc = 0;
-      for (int b = 0; b < ny; ++b) {
-        const int fy = fy0 + b * fy_step, iy = fy >> 8, wy = fy & 255;
-        for (int a = 0; a < nx; ++a) {
-          const int fx = fx0 + a * fx_step, ix = fx >> 8, wx = fx & 255;
-          int p00, p01, p10, p11;
-          if (ix >= 0 && iy >= 0 && ix + 1 < s.w && iy + 1 < s.h) {
-            const uint8_t* p = s.data + iy * s.stride + ix;
-            p00 = p[0]; p01 = p[1]; p10 = p[s.stride]; p11 = p[s.stride + 1];
-          } else {
-            p00 = px(ix, iy); p01 = px(ix + 1, iy);
-            p10 = px(ix, iy + 1); p11 = px(ix + 1, iy + 1);
-          }
-          acc += (p00 * (256 - wx) + p01 * wx) * (256 - wy) +
-                 (p10 * (256 - wx) + p11 * wx) * wy;
-        }
-      }
-      dst[j * dw + i] = (uint8_t)std::min<int64_t>(255, (acc + norm / 2) / norm);
+    std::fill(acc.begin(), acc.end(), norm / 2);
+    auto add = [&](int y, uint32_t w) {
+      y = inside(y, s.h);
+      if (y < 0 || !w) return;
+      const uint32_t* r = row(y);
+      for (int i = 0; i < dw; ++i) acc[i] += r[i] * w;
+    };
+    for (int b = 0; b < ny; ++b) {
+      const int fy = fy0 + b * fy_step;
+      add(fy >> 8, 256 - (fy & 255));
+      add((fy >> 8) + 1, fy & 255);
     }
+    for (int i = 0; i < dw; ++i) dst[j * dw + i] = (uint8_t)std::min<uint32_t>(255, acc[i] / norm);
   }
 }
 
