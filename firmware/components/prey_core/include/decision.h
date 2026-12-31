@@ -8,7 +8,7 @@ enum class Verdict : uint8_t { kNoCat, kCatUndecided, kCatClear, kCatWithPrey };
 const char* ToString(Verdict v);
 
 struct DecisionConfig {
-  float prey_logit = -0.5f;      // windowed mean logit above this => prey
+  float prey_logit = -0.2f;      // windowed mean logit above this => prey
   float clear_logit = -1.f;     // windowed mean logit below this => clear
   int min_frames_prey = 2;      // usable mouth views needed before each verdict
   int min_frames_clear = 3;

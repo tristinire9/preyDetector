@@ -43,7 +43,7 @@ def main():
     """Two questions per picture: is it a cat?  is there something in its mouth?
     A clean cat whose mouth could not be judged does NOT count as passed."""
     ap = argparse.ArgumentParser(); ap.add_argument("manifest"); ap.add_argument("det"); ap.add_argument("cls")
-    ap.add_argument("--thr", type=float, default=-.5); ap.add_argument("--head", type=float, default=-1)
+    ap.add_argument("--thr", type=float, default=-.2); ap.add_argument("--head", type=float, default=-1)
     ap.add_argument("--body", type=float, default=-1); ap.add_argument("--min_head", type=float, default=-1)
     ap.add_argument("--size", default="1600x1200"); ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args(); fw, fh = map(int, a.size.split("x"))

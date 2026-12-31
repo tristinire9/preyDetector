@@ -169,9 +169,18 @@ bool Pipeline::Run(const Gray& f, FrameResult* r) {
     float x0, y0, x1, y1;
     MouthRegion(r->head, f.w, f.h, &x0, &y0, &x1, &y1);
     uint8_t* c = cls_->interp.input(0)->data.uint8;
-    Resample(f, x0, y0, x1, y1, c, kClsSize, kClsSize);
-    StretchContrast(c, kClsSize * kClsSize);
-    if (!Classify(c, &r->prey_logit)) return false;
+    // Judge the mouth and its mirror image: averaging the two is clearly more reliable.
+    const int looks = cfg_.mirror ? 2 : 1;
+    float sum = 0;
+    for (int m = 0; m < looks; ++m) {
+      Resample(f, x0, y0, x1, y1, c, kClsSize, kClsSize);  // again: Invoke reuses the input's memory
+      if (m) for (int y = 0; y < kClsSize; ++y) std::reverse(c + y * kClsSize, c + (y + 1) * kClsSize);
+      StretchContrast(c, kClsSize * kClsSize);
+      float logit;
+      if (!Classify(c, &logit)) return false;
+      sum += logit;
+    }
+    r->prey_logit = sum / looks;
     r->has_logit = true;
     r->classify_us = (now_us_ ? now_us_() : 0) - t1;
   }

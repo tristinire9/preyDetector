@@ -48,7 +48,7 @@ config PREY_LOCK_UNTIL_CLEAR
 config PREY_LOGIT_THRESHOLD_X100
     int "Prey threshold (logit x100, lower = more sensitive)"
     range -500 500
-    default -50
+    default -20
 
 config PREY_HOLD_SECONDS
     int "Seconds a prey verdict is held"

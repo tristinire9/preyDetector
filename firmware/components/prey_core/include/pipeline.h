@@ -21,6 +21,7 @@ struct PipelineConfig {
   // a head is confirmed or max_looks are used up. Each look costs one detector run.
   float candidate_threshold = 0.10f;
   int max_looks = 3;
+  bool mirror = true;   // also judge the mirrored mouth crop (doubles that step's time)
   float body_threshold = 0.50f;
   // Smaller heads carry too few mouth pixels to judge; wait for the cat to
   // come closer. In pixels of the source frame.

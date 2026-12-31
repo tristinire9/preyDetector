@@ -18,6 +18,7 @@ Build the host library first (see `host/CMakeLists.txt`) and set
 | Oxford-IIIT Pet: human-drawn cat/dog head boxes | teacher that labelled the other heads; stage 1 | CC BY-SA 4.0 |
 | iNaturalist Open Data: outdoor domestic cats | both stages | mixed, **many CC BY-NC** |
 | [Wellington Camera Traps](https://lila.science/datasets/wellingtoncameratraps) and NZ Trail Cameras (LILA BC): 2,049 cat faces, many under infra-red, and 2,844 cat-free scenes | stage 1; also tried for stage 2 | check each set's page on lila.science |
+| [Cat with prey detection](https://universe.roboflow.com/tristins-workspace/cat-with-prey-detection-f6f5c), [cat prey](https://universe.roboflow.com/tristins-workspace/cat-prey-b5tm2-1y5bd) and [cat with prey](https://universe.roboflow.com/tristins-workspace/cat-with-prey-te94g) (Roboflow exports): garden night cameras and mixed photos | both stages; whole visits held out for tuning and testing. The CatCam pictures are test only | CC BY 4.0 |
 | CatEye export (yours) | both stages; part held out for testing | yours |
 
 No images are stored in this repository. Because of the non-commercial licences above, treat
@@ -30,16 +31,23 @@ one-off manual picks. The input formats are described at the top of `train_detec
 
 ## What was tried for the mouth question
 
-The shipped `prey.tflite` was not trained on the trail-camera cats. Two later versions that were (plus re-lit
-night photos and side-on prey), and a blend of them, caught fewer real prey pictures in validation, so they were not used. A linear
-classifier on CLIP ViT-B/32 features did no better either. More real prey pictures are what is missing.
+The shipped `prey.tflite` was fine-tuned in rounds on photos, composites and the garden night cameras, always drawing
+whole visits equally often, and garden pictures equally often with and without prey, so that the place says nothing.
+It has the plain network, without the prey map that `train_prey.py` now builds.
+
+| Tried | Result on the tuning pictures |
+|---|---|
+| Judging the crop and its mirror image, then averaging | clearly better, shipped |
+| Also predicting *where* the prey is (now in `train_prey.py`), transplanting real prey onto other cats, replacing the background | no better than the shipped model, not used |
+| Averaging the weights of several versions | no better, not used |
+| Training longer | levelled off |
 
 ## Adding your own camera's images (the most valuable thing you can do)
 
 1. Collect frames from the installed camera, prey and no prey, from **every cat that uses the
    flap in both states**. If one cat only ever appears with prey, the network can cheat.
 2. For stage 2, cut each frame to a 256x256 crop covering 2.6 head-widths, centred 0.3
-   head-widths below the head centre, named `flap<id>__x0_y0_x1_y1.jpg` (head box in crop
-   pixels), into `clean/` or `prey/`. Files starting with `flap` are oversampled.
+   head-widths below the head centre, named `flap<visit>-<n>__x0_y0_x1_y1.jpg` (head box in crop
+   pixels), into `clean/` or `prey/`. Visits are drawn equally often; `--p_flap` sets the share of `flap` pictures.
 3. Keep whole visits (video clips) together when you split train and test. Neighbouring frames
    in both halves make the score look better than it is.

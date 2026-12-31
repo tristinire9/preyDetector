@@ -8,7 +8,7 @@ camera 1600x1200 or 1024x768 grey
    │
    ├─ stage 1  "where is the cat's head?"     192x144, int8, 369 KB
    │      └─ look again, zoomed, at up to 3 likely places in the full-resolution frame
-   ├─ stage 2  "something in the mouth?"      128x128 crop below the head, int8, 955 KB
+   ├─ stage 2  "something in the mouth?"      128x128 crop below the head and its mirror image, int8, 955 KB
    └─ decision over several frames ──> NO_CAT / CAT_UNDECIDED / CAT_CLEAR / CAT_WITH_PREY ──> lock pin
 ```
 
@@ -19,35 +19,36 @@ camera 1600x1200 or 1024x768 grey
 
 **Tested on a PC and in Espressif's ESP32-S3 emulator, not yet on a physical board.**
 
-Two questions, asked of single pictures that were kept out of training, using the int8 models, the
-firmware's own code and its default settings. Head-on (both eyes visible) and within range:
+Pictures kept out of training, scored with the int8 models, the firmware's own code and its default
+settings at 1600x1200. Head-on cats only, because that is how a cat enters a flap. A *visit* is one clip, or one
+photo where there is no clip; its pictures are averaged, much like the firmware does.
 
-| Pictures | Is it a cat? | Prey: flagged | Clean: passed | Clean: wrongly flagged |
-|---|---|---|---|---|
-| 25 varied photos | 25 of 25 | 13 of 13 | 11 of 12 | 1 |
-| Flap camera "Camera1" (mostly night) | 7 of 7 | 5 of 6 | 1 of 1 | 0 |
-| Flap camera "CatCam" (daylight prey pictures, never trained on) | 7 of 9 | 5 of 7 | 1 of 2 | 0 |
-| Trail cameras at 11 unseen places, day and night | 42 of 48 | no prey pictures | 39 of 48 | 3 |
-| **Together** | **81 of 89 (91%)** | **23 of 26 (88%)** | **52 of 63 (83%)** | **4 of 63 (6%)** |
+| Pictures | Is it a cat? | Prey pictures flagged | Prey visits flagged | Clean pictures passed | Clean pictures wrongly flagged |
+|---|---|---|---|---|---|
+| **CatCam: a home and cats never trained on** | 60 of 66 | 17 of 26 (65%) | 12 of 16 (75%) | 37 of 40 (92%) | 0 |
+| Garden Camera1, night | 22 of 23 | 22 of 23 | 5 of 5 | none | none |
+| Garden Camera2, night | 94 of 122 | 65 of 94 (69%) | 5 of 5 | 18 of 28 (64%) | 5 |
+| Trail cameras at 11 unseen places | 38 of 48 (79%) | none | none | 35 of 48 (73%) | 3 |
+| 25 varied photos | 25 of 25 | 12 of 13 | 12 of 13 | 12 of 12 | 0 |
+| **Together** | **239 of 284 (84%)** | **116 of 156 (74%)** | **34 of 39 (87%)** | **102 of 128 (80%)** | **8 of 128 (6%)** |
 
-The clean cats that were neither passed nor flagged could not be judged (head not found or too small).
-
-* **The prey test is small.** One picture moves a flap camera's score by 14 to 17 points. Similar
-  versions with the same mouth model scored between 22 and 25 of 26.
-* Not in the table: two pictures of a cat too far away (neither seen), and side-on cats. Side-on: 26 of
-  32 seen, prey flagged in 2 of 4 (both birds carried by a side-on cat were missed), 0 of 28 wrongly flagged.
-* Without any cat in view, 6 of 152 pictures gave a false cat (4%).
-* The test sets were also looked at while comparing versions. Thresholds were chosen on separate pictures.
-* Three Camera1 pictures (two of them the too-far ones) were labelled as clean in the supplied data, but neighbouring frames of
-  the same clips show prey. They count as prey here.
-* The firmware combines several frames per visit, which was not tested on real video.
-* In the emulator, 8 of 8 pictures gave the same decision as on the PC. One mouth score differed by 0.74.
+* **The target of 85% in every group is not met.** The row that says most about *your* cat is CatCam: about two in
+  three prey pictures, three in four prey visits. With 16 visits, the true figure could be anywhere from about 50% to 90%.
+* The garden rows are other visits to a garden (and probably the same cats) that is also in the training data, so they flatter the model.
+* Clean cats neither passed nor flagged could not be judged: head not found, or too small.
+* Side-on cats: 108 of 130 seen, prey flagged in 27 of 50 pictures, 2 of 80 clean pictures wrongly flagged.
+* Without any cat in view, 5 of 150 pictures gave a false cat (3%).
+* The test pictures were also looked at while comparing versions. Models and thresholds were chosen on separate pictures.
+* A few supplied labels were corrected where neighbouring frames of the same clip plainly show prey.
+* The frame-by-frame decision logic was not run on real video.
+* In the emulator, 8 of 8 pictures gave the same decision as on the PC; the largest mouth score difference was 0.02.
 * The live camera, the PIR input and Espressif's S3 vector kernels are untested: the emulator has none of them.
-* Speed is **not measured**. My estimate is 0.4 s to find a head (up to 0.8 s when unsure) plus 0.4 s to judge the
-  mouth, so roughly one frame per second. The self-test below prints the real figure.
+* Speed is **not measured**. My estimate is 0.4 s to find a head (up to 0.8 s when unsure) plus 0.8 s to judge the
+  mouth twice (as seen and mirrored), so a picture every 1.2 to 1.6 s. The self-test below prints the real figure. If it
+  is too slow, `mirror = false` in `pipeline.h` halves the mouth step at some cost in accuracy.
 
-What limits the mouth question now is **real pictures of cats carrying prey**: only 25 were available for
-training, the rest are composites. A much larger model trained on the same data did no better.
+What limits the mouth question is the **variety of cats and homes seen carrying prey**. Training longer, and a second
+model that also had to locate the prey, did no better.
 
 ## Hardware
 
@@ -88,7 +89,7 @@ W (5120) prey: >>> CAT_WITH_PREY
 |---|---|---|
 | Lock output GPIO | none | Drives a relay or servo driver |
 | Keep locked until clear | off | Off: a missed mouse gets in, but the cat is never wrongly shut out. On: stricter |
-| Prey threshold | -50 (logit -0.5) | Lower is more sensitive. Tune on your own log output |
+| Prey threshold | -20 (logit -0.2) | Lower is more sensitive. Tune on your own log output |
 | Camera resolution | 1600x1200 on DFRobot, else 1024x768 | Lower it if pictures are broken or slow |
 | PIR GPIO | none | Only look after motion |
 | Hold seconds | 60 | How long a prey verdict sticks |
