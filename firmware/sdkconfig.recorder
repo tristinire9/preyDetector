@@ -1,3 +1,6 @@
 # Recording mode:
 #   idf.py -B build-rec -D SDKCONFIG=build-rec/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.recorder" flash monitor
 CONFIG_PREY_RECORD=y
+# Plain flash mode: works on every board, and nothing here needs the faster one.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=n
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
