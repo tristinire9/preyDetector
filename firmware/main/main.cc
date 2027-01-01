@@ -15,6 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "pipeline.h"
+#include "recorder.h"
 
 extern const uint8_t det_start[] asm("_binary_detector_tflite_start");
 extern const uint8_t det_end[] asm("_binary_detector_tflite_end");
@@ -105,6 +106,12 @@ extern "C" void app_main() {
     gpio_set_direction((gpio_num_t)CONFIG_PREY_PIR_GPIO, GPIO_MODE_INPUT);
     gpio_set_pull_mode((gpio_num_t)CONFIG_PREY_PIR_GPIO, GPIO_PULLDOWN_ONLY);
   }
+
+#if CONFIG_PREY_RECORD
+  SetLock(false);   // nothing is being judged, so the flap stays open
+  RecorderRun();
+  return;
+#endif
 
   // Scratch first, while the largest internal RAM block is still free: internal SRAM
   // is several times faster than PSRAM.

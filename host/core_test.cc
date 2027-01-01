@@ -5,6 +5,7 @@
 
 #include "decision.h"
 #include "image_ops.h"
+#include "motion.h"
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 using prey::Verdict;
@@ -64,4 +65,31 @@ static void DecisionLogic() {
     CHECK(d.Update(0x00000100u, false, false, 0) == Verdict::kCatWithPrey); }
 }
 
-int main() { ImageOps(); DecisionLogic(); puts("ok"); }
+static void MotionCheck() {
+  constexpr int w = 200, h = 150;
+  auto scene = [](float gain, int cat_x, int size, unsigned seed) {   // textured, noisy, optional bright "cat"
+    std::vector<uint8_t> v(w * h * 3);
+    unsigned r = seed;
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        r = r * 1103515245u + 12345u;
+        float g = 40 + 30 * ((x / 20 + y / 20) % 2);
+        if (cat_x >= 0 && x >= cat_x && x < cat_x + size && y >= 60 && y < 60 + size) g = 130;
+        const int p = (int)(g * gain) + (int)(r >> 16) % 17 - 8;
+        for (int c = 0; c < 3; ++c) v[3 * (y * w + x) + c] = (uint8_t)std::min(255, std::max(0, p));
+      }
+    return v;
+  };
+  prey::Motion m;
+  CHECK(m.Update(scene(1, -1, 0, 1).data(), w, h) == 0);
+  for (int i = 2; i < 20; ++i) CHECK(m.Update(scene(1, -1, 0, i).data(), w, h) == 0);   // noise alone
+  CHECK(m.Update(scene(1.5f, -1, 0, 30).data(), w, h) == 0);                             // exposure change
+  CHECK(m.Update(scene(1, 80, 15, 31).data(), w, h) >= 4);                               // small, far cat
+  CHECK(m.Update(scene(1, 40, 80, 32).data(), w, h) > 100);                              // near cat
+  CHECK(m.Update(scene(1, -1, 0, 33).data(), w, h) < 4);                                 // gone again
+  int n = 0;
+  while (n < 600 && m.Update(scene(1, 80, 30, 100 + n).data(), w, h) >= 4) ++n;
+  CHECK(n > 40 && n < 600);                                                              // stays: learned in the end
+}
+
+int main() { ImageOps(); DecisionLogic(); MotionCheck(); puts("ok"); }

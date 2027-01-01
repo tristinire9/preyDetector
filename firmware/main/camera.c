@@ -12,7 +12,11 @@ esp_err_t camera_start(void) {
       .pin_vsync = PIN_VSYNC, .pin_href = PIN_HREF, .pin_pclk = PIN_PCLK,
       .xclk_freq_hz = 20000000,
       .ledc_timer = LEDC_TIMER_0, .ledc_channel = LEDC_CHANNEL_0,
+#if CONFIG_PREY_RECORD
+      .pixel_format = PIXFORMAT_JPEG, .jpeg_quality = CONFIG_PREY_RECORD_JPEG_QUALITY,
+#else
       .pixel_format = PIXFORMAT_GRAYSCALE,
+#endif
 #if CONFIG_PREY_FRAME_UXGA
       .frame_size = FRAMESIZE_UXGA,
 #elif CONFIG_PREY_FRAME_XGA

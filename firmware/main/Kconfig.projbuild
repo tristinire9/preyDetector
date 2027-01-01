@@ -72,8 +72,60 @@ config PREY_FLIP
     bool "Camera is mounted upside down"
     default n
 
+config PREY_STATUS_LED_GPIO
+    int "Status light GPIO (-1 = none), used by the recording mode"
+    default 3 if PREY_BOARD_DFROBOT_AI_CAM
+    default -1
+
+config PREY_RECORD
+    bool "Recording mode: save pictures of every visit to the memory card, judge nothing"
+    default n
+    help
+        The networks and the lock are off. Anything that moves in front of the camera (or
+        triggers the PIR sensor, if its GPIO is set) is saved as JPEG pictures.
+
+if PREY_RECORD
+config PREY_RECORD_FPS
+    int "Pictures per second at most"
+    range 1 10
+    default 4
+config PREY_RECORD_MAX_SECONDS
+    int "Longest recording of one visit, in seconds"
+    range 5 600
+    default 60
+config PREY_RECORD_SENSITIVITY
+    int "Brightness change that counts as movement (0-255, lower = more sensitive)"
+    range 2 100
+    default 10
+config PREY_RECORD_MIN_CELLS
+    int "Size of a movement, in 1/1200ths of the picture (lower = smaller things, further away)"
+    range 1 1200
+    default 2
+config PREY_RECORD_JPEG_QUALITY
+    int "JPEG setting of the camera (lower = better and bigger pictures)"
+    range 4 40
+    default 10
+config PREY_SD_CS
+    int "Memory card CS GPIO"
+    default 21 if PREY_BOARD_XIAO_S3_SENSE
+    default 10
+config PREY_SD_MOSI
+    int "Memory card MOSI GPIO"
+    default 9 if PREY_BOARD_XIAO_S3_SENSE
+    default 11
+config PREY_SD_SCK
+    int "Memory card SCK GPIO"
+    default 7 if PREY_BOARD_XIAO_S3_SENSE
+    default 12
+config PREY_SD_MISO
+    int "Memory card MISO GPIO"
+    default 8 if PREY_BOARD_XIAO_S3_SENSE
+    default 13
+endif
+
 config PREY_REPLAY
     bool "Self-test: run on frames stored in flash instead of the camera"
+    depends on !PREY_RECORD
     default n
     help
         Prints one REPLAY line per frame. See host/make_frames.py.

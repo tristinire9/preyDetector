@@ -30,7 +30,7 @@ target_include_directories(tflm PUBLIC ${TFLM_DIR} ${TFLM_DIR}/third_party/flatb
 target_compile_definitions(tflm PUBLIC TF_LITE_STATIC_MEMORY)
 target_compile_options(tflm PRIVATE -w -O2 PUBLIC -fno-rtti)
 
-add_library(prey SHARED ${CORE}/src/image_ops.cc ${CORE}/src/decision.cc ${CORE}/src/pipeline.cc c_api.cc)
+add_library(prey SHARED ${CORE}/src/image_ops.cc ${CORE}/src/motion.cc ${CORE}/src/decision.cc ${CORE}/src/pipeline.cc c_api.cc)
 target_include_directories(prey PUBLIC ${CORE}/include)
 target_link_libraries(prey PRIVATE -Wl,--gc-sections tflm)
 

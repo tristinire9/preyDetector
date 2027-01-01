@@ -3,3 +3,4 @@ dependencies:
   espressif/esp-tflite-micro: "^1.4.4"
   espressif/esp-nn: "^1.6.0"      # two-core kernels
   espressif/esp32-camera: "^2.0.15"
+  espressif/esp_jpeg: "^1.3.1"    # recording mode: movement check

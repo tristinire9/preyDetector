@@ -103,6 +103,41 @@ W (5120) prey: >>> CAT_WITH_PREY
 **Only ever lock the way in.** Wire it so the cat can always leave, and so that a crashed or
 unpowered board leaves the flap usable.
 
+## Recording mode: collect pictures of your own cats
+
+A separate build that judges nothing and never locks. Anything that moves in front of the camera is saved to a microSD
+card as 1600x1200 JPEG pictures. Your own camera, lamp and mounting angle are what the training pictures lack most.
+
+**Card:** FAT32, 32 GB or smaller. Larger cards usually come as exFAT, which the board cannot read. It never formats a card.
+
+**Flash it** (one command, from `firmware/`):
+
+```bash
+idf.py -B build-rec -D SDKCONFIG=build-rec/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.recorder" flash monitor
+```
+
+**Status light** (DFRobot: GPIO 3):
+
+| Light | Meaning |
+|---|---|
+| 3 slow blinks after start | Ready. Look at `REC/AIM.JPG` to check where the camera points |
+| One short flash | A visit was saved |
+| Fast blinking | Card missing, full, not FAT32, or not writable. It carries on by itself once that is fixed |
+| Slow blinking without end | The camera did not start |
+
+**On the card:** one folder per visit, `REC/V00012/`. File names are milliseconds since the visit's first picture, and up to
+three pictures from just before the movement are included. `REC/LOG.CSV` has one line per visit. The board has no clock, so
+there are no dates. Unplug the power before taking the card out.
+
+* At most 4 pictures per second, 60 s per visit, and a visit ends after 4 s without movement. Expect very roughly 200 to 300 KB
+  per picture, so 32 GB holds around 100,000. Recording stops when the card is full; nothing is overwritten.
+* It saves **everything** that moves, people too. Point it at the flap only, and mind your neighbours' privacy.
+* Sensitivity, picture rate and card pins are in `idf.py menuconfig` → Prey detector. With a PIR GPIO set, the PIR sensor
+  decides when to record, and the infra-red LEDs are off in between. Without one they stay on.
+* Tested in the emulator with the real recording code, a stand-in camera and a stand-in card: 94 of 94 saved files were
+  identical to the camera's pictures, and it recovered from a missing and a full card. **Not yet tested: the real camera, a real
+  card, and the card pins** (CS 10, MOSI 11, SCK 12, MISO 13; from DFRobot's example and a third-party board port).
+
 ## Self-tests
 
 PC tests of the decision logic and image code:

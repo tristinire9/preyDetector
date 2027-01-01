@@ -1,4 +1,5 @@
 build/
+build-rec/
 build-host/
 sdkconfig
 sdkconfig.old
